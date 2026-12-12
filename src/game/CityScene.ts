@@ -296,6 +296,13 @@ export class CityScene extends Phaser.Scene {
     const offRotate = bus.on("camera:rotate", (dir) => this.rotate(dir));
     this.events.once("shutdown", offRotate);
     this.events.once("destroy", offRotate);
+    // Minimapa: leva a câmera até o ponto tocado.
+    const offGoto = bus.on("camera:goto", ({ sx, sy }) => {
+      this.releaseTour();
+      this.cameras.main.centerOn(sx, sy);
+    });
+    this.events.once("shutdown", offGoto);
+    this.events.once("destroy", offGoto);
     this.input.on("pointerup", stop);
     this.input.on("pointerupoutside", stop);
     this.input.on("wheel", (_p: unknown, _o: unknown, _dx: number, dy: number) => {
@@ -388,6 +395,7 @@ export class CityScene extends Phaser.Scene {
     const hh = cam.height / 2 / cam.zoom;
     const pad = 96; // folga para prédios altos e para o passo de 32 px da chave
     const x0 = cx - hw - pad, x1 = cx + hw + pad, y0 = cy - hh - pad, y1 = cy + hh + pad + 64;
+    bus.emit("camera:view", { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh, rot: ROT });
     for (const layer of [this.flatLayer, this.spriteLayer]) {
       for (const o of layer.list) {
         if (!(o instanceof Phaser.GameObjects.Image)) continue;
@@ -588,58 +596,63 @@ export class CityScene extends Phaser.Scene {
     return f;
   }
 
-  /** Textura de paredão (face de penhasco, rampa ou margem), gerada uma vez por combinação. */
-  private cliffTex(side: "R" | "L", dh: number, kind: string, grass: number): string {
-    const key = `cliff:${side}:${dh}:${kind}:${kind === "soil" ? grass : 0}`;
+  /** Textura desenhada pixel a pixel (nítida como o resto da pixel art), gerada uma vez. */
+  private pixelTex(key: string, w: number, h: number, draw: (px: (x: number, y: number, color: number, alpha?: number) => void) => void): string {
     if (this.textures.exists(key)) return key;
-    const RAMP: Record<string, number> = { road: 0x4d4d57, highway: 0x7b796f, rail: 0xa9a37e };
-    const base = kind === "water" ? 0x2f558f : RAMP[kind] ?? (kind === "sand" ? 0xcdb070 : 0x7a5a3a);
-    const g = this.make.graphics({}, false);
-    const A = side === "R" ? [TW / 2, 0] : [0, 0];
-    const B = side === "R" ? [0, TH / 2] : [TW / 2, TH / 2];
-    g.fillStyle(shade(base, side === "R" ? 0.95 : 0.75), 1);
-    g.fillPoints([new V(A[0], A[1]), new V(B[0], B[1]), new V(B[0], B[1] + dh), new V(A[0], A[1] + dh)], true);
-    if (kind === "road" || kind === "highway") {
-      // Faixa central da rampa.
-      g.lineStyle(1, kind === "road" ? 0xe8c94a : 0xf4f1e8, 1);
-      g.lineBetween((A[0] + B[0]) / 2, (A[1] + B[1]) / 2, (A[0] + B[0]) / 2, (A[1] + B[1]) / 2 + dh);
-    } else if (kind === "soil" || kind === "sand") {
-      // Beirada de grama e estratos do solo.
-      g.lineStyle(1, kind === "sand" ? 0xf0dca8 : grass, 1);
-      g.lineBetween(A[0], A[1] + 1, B[0], B[1] + 1);
-      g.lineStyle(1, shade(base, 0.6), 0.6);
-      for (let k = EH; k < dh; k += EH) g.lineBetween(A[0], A[1] + k, B[0], B[1] + k);
-    }
-    g.generateTexture(key, TW / 2 + 1, TH / 2 + dh + 2);
-    g.destroy();
+    const canvas = this.textures.createCanvas(key, w, h)!;
+    const ctx = canvas.getContext();
+    draw((x, y, color, alpha = 1) => {
+      ctx.fillStyle = `rgba(${(color >> 16) & 255},${(color >> 8) & 255},${color & 255},${alpha})`;
+      ctx.fillRect(x, y, 1, 1);
+    });
+    canvas.refresh();
     return key;
   }
 
-  /** Lote vazio: losango tingido com a cor da zona (mais forte se denso). */
+  /** Textura de paredão (face de penhasco, rampa ou margem), gerada uma vez por combinação. */
+  private cliffTex(side: "R" | "L", dh: number, kind: string, grass: number): string {
+    const RAMP: Record<string, number> = { road: 0x4d4d57, highway: 0x7b796f, rail: 0xa9a37e };
+    const base = kind === "water" ? 0x2f558f : RAMP[kind] ?? (kind === "sand" ? 0xcdb070 : 0x7a5a3a);
+    const w = TW / 2;
+    return this.pixelTex(`cliff:${side}:${dh}:${kind}:${kind === "soil" ? grass : 0}`, w, TH / 2 + dh + 1, (px) => {
+      const face = shade(base, side === "R" ? 0.95 : 0.75);
+      for (let x = 0; x < w; x++) {
+        // Aresta de cima da face (meia inclinação do losango isométrico).
+        const top = Math.floor(side === "R" ? (w - 1 - x) / 2 : x / 2);
+        for (let y = 0; y <= dh; y++) px(x, top + y, face);
+        if (kind === "road" || kind === "highway") {
+          // Faixa central da rampa.
+          if (x === w / 2) for (let y = 1; y <= dh; y++) px(x, top + y, kind === "road" ? 0xe8c94a : 0xf4f1e8);
+        } else if (kind === "soil" || kind === "sand") {
+          // Beirada de grama e estratos do solo.
+          px(x, top + 1, kind === "sand" ? 0xf0dca8 : grass);
+          for (let k = EH; k < dh; k += EH) px(x, top + k, shade(base, 0.6), 0.6);
+        }
+      }
+    });
+  }
+
+  /** Lote vazio: losango tingido com a cor da zona (mais forte se denso) e contorno. */
   private lotTex(color: number, dense: boolean): string {
-    const key = `lot:${color}:${dense ? 1 : 0}`;
-    if (this.textures.exists(key)) return key;
-    const g = this.make.graphics({}, false);
-    g.fillStyle(color, dense ? 0.5 : 0.32);
-    this.diamond(g, TW / 2, TH / 2 + 1, 0.9);
-    g.lineStyle(1, shade(color, 0.6), 0.85);
-    this.diamondOutline(g, TW / 2, TH / 2 + 1, 0.9);
-    g.generateTexture(key, TW, TH + 2);
-    g.destroy();
-    return key;
+    return this.pixelTex(`lot:${color}:${dense ? 1 : 0}`, TW, TH, (px) => {
+      // Losango isométrico 2:1 de 28×14 px (90% do tile), com contorno de 2 px por degrau.
+      for (let r = 0; r < 14; r++) {
+        const half = 2 * (r < 7 ? r + 1 : 14 - r);
+        const y = 1 + r;
+        for (let x = TW / 2 - half; x < TW / 2 + half; x++) {
+          const edge = r === 0 || r === 13 || x < TW / 2 - half + 2 || x >= TW / 2 + half - 2;
+          if (edge) px(x, y, shade(color, 0.6), 0.85);
+          else px(x, y, color, dense ? 0.5 : 0.32);
+        }
+      }
+    });
   }
 
   /** Pilares da ponte (via sobre a água). */
   private pillarTex(): string {
-    const key = "bridge_pillars";
-    if (this.textures.exists(key)) return key;
-    const g = this.make.graphics({}, false);
-    g.fillStyle(0x5a4a3a, 1);
-    g.fillRect(0, 0, 2, 4);
-    g.fillRect(16, 0, 2, 4);
-    g.generateTexture(key, 18, 4);
-    g.destroy();
-    return key;
+    return this.pixelTex("bridge_pillars", 18, 4, (px) => {
+      for (let y = 0; y < 4; y++) for (const x of [0, 1, 16, 17]) px(x, y, 0x5a4a3a);
+    });
   }
 
   /**

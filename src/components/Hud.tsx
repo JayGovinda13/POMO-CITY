@@ -56,6 +56,7 @@ import { Panel } from "./Panel";
 import { hex } from "./ranks";
 import { Timer } from "./Timer";
 import { ConfirmBar } from "./ConfirmBar";
+import { Minimap } from "./Minimap";
 import { TourCaption } from "./TourCaption";
 import { PersonPopup } from "./PersonPopup";
 import { GameOver } from "./GameOver";
@@ -313,6 +314,7 @@ export function Hud() {
         )}
       </div>
 
+      <Minimap />
       <TourCaption />
       <PersonPopup />
       <GameOver />
