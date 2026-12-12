@@ -15,6 +15,9 @@ export const TAX_PER_RESIDENT = 3;
 export const FOOD_PER_RESIDENT = 0.5;
 
 export const DEFAULT_FOCUS_SECONDS = 25 * 60;
+
+/** Máximo de comandos (obras, decisões) que uma pausa envia ao servidor. */
+export const MAX_QUEUE = 500;
 export const BREAK_SECONDS = 5 * 60;
 export const LONG_BREAK_SECONDS = 15 * 60;
 /** A cada N ciclos, a pausa é longa (turno de gestão pesada). */

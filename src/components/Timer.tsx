@@ -88,6 +88,12 @@ export function Timer() {
     if (phase === "idle" && useGame.getState().screen === "game") void useGame.getState().enterBreak();
   }, [phase]);
 
+  // Pausa sem relógio (esperando a fundação): assim que a cidade tem região, o relógio começa.
+  const founded = useGame((s) => !!s.city?.regionId);
+  useEffect(() => {
+    if (phase === "break" && !endsAt && founded) useGame.getState().enterBreak();
+  }, [phase, endsAt, founded]);
+
   useEffect(() => {
     const label = phase === "focus" ? "🍅 Foco" : phase === "break" ? "☕ Pausa" : null;
     document.title = label && endsAt ? `${fmt(remaining)} ${label} — POMO-CITY` : "POMO-CITY";
@@ -107,7 +113,7 @@ export function Timer() {
         {phase === "focus" ? "🍅 Foco" : phase === "break" ? <>☕ Pausa<span className="hidden sm:inline"> · foco em</span></> : "Pronto"}
       </span>
       <span className="font-mono text-xl tabular-nums text-amber-300 sm:text-2xl">
-        {phase === "idle" || phase === "loading" ? fmt((config?.focusSeconds ?? 1500) * 1000) : fmt(remaining)}
+        {phase === "idle" || phase === "loading" ? fmt((config?.focusSeconds ?? 1500) * 1000) : endsAt ? fmt(remaining) : "--:--"}
       </span>
       {phase === "focus" ? (
         <>
@@ -136,7 +142,7 @@ export function Timer() {
           <button
             type="button"
             className="retro-button retro-button-primary"
-            disabled={busy || !!city?.ended}
+            disabled={busy || !!city?.ended || !founded}
             onClick={startFocus}
             title={city?.ended ? "O jogo terminou: golpe fascista" : "O foco começa sozinho quando a pausa acaba; este botão começa agora."}
           >

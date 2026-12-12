@@ -1,5 +1,5 @@
 import { applyCommands } from "@/sim";
-import { fail, parseCommands, route, snapshot } from "@/server/api";
+import { fail, parseQueue, route, snapshot } from "@/server/api";
 import { DEFAULT_PRESENCE, withPlayer } from "@/server/repo";
 import { settlePresence } from "@/server/presence";
 
@@ -9,14 +9,14 @@ import { settlePresence } from "@/server/presence";
  */
 export const POST = route(async (id, req) => {
   const body = await req.json().catch(() => ({}));
-  const commands = parseCommands(body?.commands);
-  if (!commands) return fail(400, "Fila de comandos inválida");
+  const queue = parseQueue(body?.commands);
+  if (!queue) return fail(400, "Fila de comandos inválida", { code: "bad_queue" });
   return withPlayer(id, (rec, tx) => {
     settlePresence(id, rec, Date.now(), tx);
     if (rec.activeCycle) return fail(409, "Só é possível sair com o foco encerrado");
-    const { state, rejected } = applyCommands(rec.state, commands);
+    const { state, rejected } = applyCommands(rec.state, queue.commands);
     rec.state = { ...state, version: state.version + 1 };
     rec.presence = { ...DEFAULT_PRESENCE };
-    return snapshot(rec, { rejected });
+    return snapshot(rec, { rejected: [...rejected, ...queue.overflow] });
   });
 });

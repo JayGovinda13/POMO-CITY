@@ -1,5 +1,5 @@
 import { applyCommands } from "@/sim";
-import { fail, parseCommands, route, snapshot } from "@/server/api";
+import { fail, parseQueue, route, snapshot } from "@/server/api";
 import { withPlayer } from "@/server/repo";
 import { settlePresence } from "@/server/presence";
 import { focusMs } from "@/server/session";
@@ -10,8 +10,8 @@ import { focusMs } from "@/server/session";
  */
 export const POST = route(async (id, req) => {
   const body = await req.json().catch(() => ({}));
-  const commands = parseCommands(body?.commands);
-  if (!commands) return fail(400, "Fila de comandos inválida");
+  const queue = parseQueue(body?.commands);
+  if (!queue) return fail(400, "Fila de comandos inválida", { code: "bad_queue" });
 
   return withPlayer(id, (rec, tx) => {
     const { disaster, report } = settlePresence(id, rec, Date.now(), tx);
@@ -19,10 +19,12 @@ export const POST = route(async (id, req) => {
     if (rec.presence.status !== "playing") rec.presence = { status: "playing", leftAt: null, cyclesThisSession: 0 };
     if (rec.state.ended) return snapshot(rec, { ended: rec.state.ended });
     if (rec.activeCycle) return fail(409, "Já existe um ciclo em andamento", { activeCycle: rec.activeCycle });
-    const { state, rejected } = applyCommands(rec.state, commands);
+    // O primeiro foco só começa depois da fundação (região, mapa e nome escolhidos).
+    if (!rec.state.regionId) return fail(400, "Funde a cidade antes de começar o foco", { code: "not_founded" });
+    const { state, rejected } = applyCommands(rec.state, queue.commands);
     const now = Date.now();
     rec.state = state;
     rec.activeCycle = { startedAt: now, endsAt: now + focusMs() };
-    return snapshot(rec, { rejected });
+    return snapshot(rec, { rejected: [...rejected, ...queue.overflow] });
   });
 });
