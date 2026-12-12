@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { BIOMES, BUILDINGS, ZONE_KINDS, ZONES, anchorOf, bigAreaError, buildingStatus, computePower, computeServices, computeTraffic, computeWater, footprintOf, footprintTiles, underConstruction, type BuildingType, type CityState } from "@/sim";
+import { BIOMES, BUILDINGS, ZONE_KINDS, ZONES, bigAreaError, buildingStatus, computePower, computeServices, computeTraffic, computeWater, footprintOf, footprintTiles, underConstruction, type Building, type BuildingType, type CityState } from "@/sim";
 import { isAreaTool, useGame } from "@/store/game";
 import { bus } from "./bus";
 import { CityLife } from "./CityLife";
@@ -86,6 +86,52 @@ function tileHash(seed: number, x: number, y: number) {
   return (h ^ (h >>> 13)) >>> 0;
 }
 
+/** Um sprite que um tile precisa: textura (folha "city" ou textura própria), posição e aparência. */
+type SpriteOp = {
+  tex?: string;
+  frame?: string;
+  x: number;
+  y: number;
+  ox?: number;
+  oy?: number;
+  alpha?: number;
+  tint?: number;
+  crop?: [number, number, number, number];
+  depth: number;
+  /** Água animada (quadro inicial e velocidade). */
+  wave?: { k: number; slow: boolean };
+  /** Espuma que vai e volta na areia. */
+  foam?: { dx: number; dy: number; ph: number };
+  /** Copa de árvore que balança com o vento. */
+  sway?: { ph: number };
+};
+
+/** Sombra projetada: centro do tile na tela, altura do que a projeta e escala da base. */
+type Shadow = [number, number, number, number];
+
+/** Resumo da cidade num redesenho: camadas por tile e o "visual" de cada construção. */
+type MapSnapshot = { key: string; layers: Float64Array[]; looks: Map<number, string> };
+
+/** Vias que viram rampa ao subir um degrau. */
+const RAMPS = new Set(["road", "highway", "rail"]);
+
+/** Dois sprites iguais na tela? (comparação campo a campo, sem criar strings: roda para cada tile.) */
+const sameOp = (a: SpriteOp, b: SpriteOp) =>
+  a.frame === b.frame &&
+  a.tex === b.tex &&
+  a.x === b.x &&
+  a.y === b.y &&
+  a.depth === b.depth &&
+  a.alpha === b.alpha &&
+  a.tint === b.tint &&
+  a.ox === b.ox &&
+  a.oy === b.oy &&
+  (a.crop === b.crop || (!!a.crop && !!b.crop && a.crop[0] === b.crop[0] && a.crop[1] === b.crop[1] && a.crop[2] === b.crop[2] && a.crop[3] === b.crop[3])) &&
+  a.wave?.k === b.wave?.k &&
+  a.wave?.slow === b.wave?.slow &&
+  a.foam?.ph === b.foam?.ph &&
+  a.sway?.ph === b.sway?.ph;
+
 /** Motor gráfico: apenas renderiza o estado do Zustand e traduz o mouse em tiles/áreas. */
 /** Intervalo mínimo entre redesenhos do mapa enquanto o jogador arrasta (pinta) uma obra. */
 const REDRAW_WHILE_PAINTING_MS = 120;
@@ -96,15 +142,15 @@ export class CityScene extends Phaser.Scene {
   private overlayG!: Phaser.GameObjects.Graphics;
   private hoverG!: Phaser.GameObjects.Graphics;
   /** Camadas da renderização por sprites. */
-  private terrainRT?: Phaser.GameObjects.RenderTexture;
   private lotG!: Phaser.GameObjects.Graphics;
-  private flatLayer!: Phaser.GameObjects.Container;
+  private flatLayer!: Phaser.GameObjects.Layer;
   // Animações de ambiente (sempre ligadas): ondas, espuma na praia e vento nas árvores.
-  private waves: { img: Phaser.GameObjects.Image; k: number; slow: boolean }[] = [];
-  private foams: { img: Phaser.GameObjects.Image; x: number; y: number; dx: number; dy: number; ph: number; d: number }[] = [];
-  private swaying: { img: Phaser.GameObjects.Image; x: number; ph: number; wx: number; off: number }[] = [];
+  // Conjuntos (e não listas): o redesenho incremental tira e põe só os sprites dos tiles que mudaram.
+  private waves = new Set<{ img: Phaser.GameObjects.Image; k: number; slow: boolean }>();
+  private foams = new Set<{ img: Phaser.GameObjects.Image; x: number; y: number; dx: number; dy: number; ph: number; d: number }>();
+  private swaying = new Set<{ img: Phaser.GameObjects.Image; x: number; ph: number; wx: number; off: number }>();
   private waveStep = -1;
-  private spriteLayer!: Phaser.GameObjects.Container;
+  private spriteLayer!: Phaser.GameObjects.Layer;
   private fxG!: Phaser.GameObjects.Graphics;
   private zoomIdx = 2;
   private lastTerrainKey = "";
@@ -137,9 +183,15 @@ export class CityScene extends Phaser.Scene {
     // Ordem de desenho: terreno → lotes/estradas → construções → efeitos → overlays → cursor.
     this.terrainG = this.add.graphics().setDepth(1);
     this.lotG = this.add.graphics().setDepth(2);
-    this.flatLayer = this.add.container(0, 0).setDepth(3);
+    // A cena pode ser reiniciada (mesma instância): os sprites antigos foram destruídos com ela.
+    this.tiles.clear();
+    this.snapshot = null;
+    this.waves.clear();
+    this.foams.clear();
+    this.swaying.clear();
+    this.flatLayer = this.add.layer().setDepth(3);
     this.buildG = this.add.graphics().setDepth(4);
-    this.spriteLayer = this.add.container(0, 0).setDepth(5);
+    this.spriteLayer = this.add.layer().setDepth(5);
     this.fxG = this.add.graphics().setDepth(6);
     this.overlayG = this.add.graphics().setDepth(7);
     this.hoverG = this.add.graphics().setDepth(8);
@@ -525,19 +577,234 @@ export class CityScene extends Phaser.Scene {
     return key;
   }
 
+  /** Quadros que existem na folha "city" (consultado milhares de vezes por redesenho). */
+  private frameCache = new Map<string, string | null>();
   private frame(name: string) {
-    return this.textures.get("city").has(name) ? name : null;
+    let f = this.frameCache.get(name);
+    if (f === undefined) {
+      f = this.textures.get("city").has(name) ? name : null;
+      this.frameCache.set(name, f);
+    }
+    return f;
   }
 
+  /** Textura de paredão (face de penhasco, rampa ou margem), gerada uma vez por combinação. */
+  private cliffTex(side: "R" | "L", dh: number, kind: string, grass: number): string {
+    const key = `cliff:${side}:${dh}:${kind}:${kind === "soil" ? grass : 0}`;
+    if (this.textures.exists(key)) return key;
+    const RAMP: Record<string, number> = { road: 0x4d4d57, highway: 0x7b796f, rail: 0xa9a37e };
+    const base = kind === "water" ? 0x2f558f : RAMP[kind] ?? (kind === "sand" ? 0xcdb070 : 0x7a5a3a);
+    const g = this.make.graphics({}, false);
+    const A = side === "R" ? [TW / 2, 0] : [0, 0];
+    const B = side === "R" ? [0, TH / 2] : [TW / 2, TH / 2];
+    g.fillStyle(shade(base, side === "R" ? 0.95 : 0.75), 1);
+    g.fillPoints([new V(A[0], A[1]), new V(B[0], B[1]), new V(B[0], B[1] + dh), new V(A[0], A[1] + dh)], true);
+    if (kind === "road" || kind === "highway") {
+      // Faixa central da rampa.
+      g.lineStyle(1, kind === "road" ? 0xe8c94a : 0xf4f1e8, 1);
+      g.lineBetween((A[0] + B[0]) / 2, (A[1] + B[1]) / 2, (A[0] + B[0]) / 2, (A[1] + B[1]) / 2 + dh);
+    } else if (kind === "soil" || kind === "sand") {
+      // Beirada de grama e estratos do solo.
+      g.lineStyle(1, kind === "sand" ? 0xf0dca8 : grass, 1);
+      g.lineBetween(A[0], A[1] + 1, B[0], B[1] + 1);
+      g.lineStyle(1, shade(base, 0.6), 0.6);
+      for (let k = EH; k < dh; k += EH) g.lineBetween(A[0], A[1] + k, B[0], B[1] + k);
+    }
+    g.generateTexture(key, TW / 2 + 1, TH / 2 + dh + 2);
+    g.destroy();
+    return key;
+  }
+
+  /** Lote vazio: losango tingido com a cor da zona (mais forte se denso). */
+  private lotTex(color: number, dense: boolean): string {
+    const key = `lot:${color}:${dense ? 1 : 0}`;
+    if (this.textures.exists(key)) return key;
+    const g = this.make.graphics({}, false);
+    g.fillStyle(color, dense ? 0.5 : 0.32);
+    this.diamond(g, TW / 2, TH / 2 + 1, 0.9);
+    g.lineStyle(1, shade(color, 0.6), 0.85);
+    this.diamondOutline(g, TW / 2, TH / 2 + 1, 0.9);
+    g.generateTexture(key, TW, TH + 2);
+    g.destroy();
+    return key;
+  }
+
+  /** Pilares da ponte (via sobre a água). */
+  private pillarTex(): string {
+    const key = "bridge_pillars";
+    if (this.textures.exists(key)) return key;
+    const g = this.make.graphics({}, false);
+    g.fillStyle(0x5a4a3a, 1);
+    g.fillRect(0, 0, 2, 4);
+    g.fillRect(16, 0, 2, 4);
+    g.generateTexture(key, 18, 4);
+    g.destroy();
+    return key;
+  }
+
+  /**
+   * Desenho incremental. Cada tile descreve os sprites de que precisa (uma lista de "ops"); os sprites
+   * só são recriados quando essa descrição muda. Para não recalcular 10 mil tiles a cada obra, o
+   * redesenho compara a cidade com a do redesenho anterior e só revisita os tiles que mudaram e a
+   * vizinhança deles (vias se ligam aos vizinhos, a areia e a espuma dependem do mar ao lado, os
+   * paredões dependem da altura do vizinho). Girar a câmera ou trocar de mapa refaz tudo.
+   * A ordem de desenho vem da profundidade (depth) de cada sprite, não da ordem de criação.
+   */
   private redrawSprites(city: CityState) {
     const { serverState } = useGame.getState();
-    this.terrainRT?.destroy();
-    this.terrainRT = undefined;
-
     const power = computePower(city);
     const status = buildingStatus(city, power.powered);
     const syncedMaxId = (serverState?.nextId ?? 1) - 1;
-    const buildingAt = new Map(city.buildings.map((b) => [b.y * city.width + b.x, b]));
+    const W = city.width;
+    const buildingAt = new Map(city.buildings.map((b) => [b.y * W + b.x, b]));
+    const byId = new Map(city.buildings.map((b) => [b.id, b]));
+    const owner = (b: Building) => (b.type === "part" ? byId.get(b.of ?? -1) ?? b : b);
+    const hall = city.buildings.find((b) => b.type === "cityhall");
+    const palace = !!hall && city.buildings.filter((b) => b.type === "cityhall_wing" && b.y === hall.y && Math.abs(b.x - hall.x) === 1).length === 2;
+    const animated = this.textures.get("city").has("water_3");
+
+    // O que cada tile mostra, resumido: mudou o resumo, o tile (e a vizinhança) é revisitado.
+    const look = (b: Building) => {
+      const o = owner(b);
+      const cond = o.condition ?? 100;
+      return `${b.type}:${o.type}:${o.id}:${o.id > syncedMaxId ? 1 : 0}:${cond < 30 ? 0 : cond < 70 ? 1 : 2}:${o.damaged ? 1 : 0}:${underConstruction(o, city) ? 1 : 0}`;
+    };
+    const looks = new Map<number, string>();
+    for (const [i, b] of buildingAt) looks.set(i, look(b));
+    const N = W * city.height;
+    const snap: MapSnapshot = {
+      key: `${ROT}|${city.seed}|${W}|${city.height}|${city.biome}|${palace ? `${hall!.x},${hall!.y}` : ""}|${animated}`,
+      layers: [city.terrain, city.elevation ?? [], city.zoneType, city.zoneLevel, city.zoneDensity, city.trees ?? [], city.wires].map((a) => {
+        const src = a as ArrayLike<number | boolean>;
+        const out = new Float64Array(N);
+        for (let i = 0; i < src.length && i < N; i++) out[i] = +src[i];
+        return out;
+      }),
+      looks,
+    };
+    const prev = this.snapshot;
+    this.snapshot = snap;
+    let todo: Iterable<number>;
+    if (!prev || prev.key !== snap.key || this.tiles.size === 0) {
+      // Mapa novo ou câmera girada: tudo muda de lugar.
+      for (const entry of this.tiles.values()) this.dropTile(entry);
+      this.tiles.clear();
+      todo = Array.from({ length: N }, (_, i) => i);
+    } else {
+      const changed = new Set<number>();
+      for (let l = 0; l < snap.layers.length; l++) {
+        const a = snap.layers[l];
+        const p = prev.layers[l];
+        for (let i = 0; i < N; i++) if (a[i] !== p[i]) changed.add(i);
+      }
+      for (const [i, s] of looks) if (prev.looks.get(i) !== s) changed.add(i);
+      for (const i of prev.looks.keys()) if (!looks.has(i)) changed.add(i);
+      // Vizinhança de 2 tiles: ligações de via, paredões, areia da praia e a espuma do mar ao lado dela.
+      const area = new Set<number>();
+      for (const i of changed) {
+        const x = i % W;
+        const y = (i - x) / W;
+        for (let dy = -2; dy <= 2; dy++)
+          for (let dx = -2; dx <= 2; dx++) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx >= 0 && ny >= 0 && nx < W && ny < city.height) area.add(ny * W + nx);
+          }
+      }
+      todo = area;
+    }
+
+    const ctx = this.tileContext(city, buildingAt, owner, palace, hall, syncedMaxId, animated);
+    let changedTiles = 0;
+    for (const i of todo) {
+      const x = i % W;
+      const y = (i - x) / W;
+      const { ops, flatCount, shadows } = this.tileOps(ctx, x, y);
+      if (this.syncTile(i, ops, flatCount, shadows)) changedTiles++;
+    }
+    this.lastChangedTiles = changedTiles;
+    if (changedTiles) this.waveStep = -1; // água nova entra no compasso das ondas já no próximo quadro
+
+    // 2,5D: sombra projetada no chão (luz vindo de cima-esquerda), guardada por tile.
+    const shadowG = this.buildG.clear();
+    shadowG.fillStyle(0x0b0820, 0.28);
+    for (const { shadows } of this.tiles.values()) {
+      for (const [sx, sy, height, scale] of shadows) {
+        const hw = (TW / 2) * scale;
+        const hh = (TH / 2) * scale;
+        const len = Math.min(26, Math.max(3, height * 0.55));
+        shadowG.fillPoints(
+          [new V(sx, sy - hh), new V(sx + hw, sy), new V(sx, sy + hh), new V(sx + len, sy + hh + len / 2), new V(sx + hw + len, sy + len / 2), new V(sx + len, sy - hh + len / 2)],
+          true,
+        );
+      }
+    }
+
+    // Alertas de status (energia, estrada, trabalhadores, obra, dano): mudam pela cidade toda sem
+    // mudar os sprites (ex.: uma usina nova), então são refeitos sempre, por construção.
+    const fx = this.fxG.clear();
+    this.lotG.clear();
+    const frameH = (name: string) => this.textures.getFrame("city", name)?.height ?? TH;
+    for (const b of city.buildings) {
+      const def = BUILDINGS[b.type];
+      if (b.type === "part" || def.linear || b.type === "onramp" || (palace && (b.type === "cityhall" || b.type === "cityhall_wing"))) continue;
+      const tiles = footprintTiles(b);
+      const front = tiles.reduce((best, t) => (iso(t.x, t.y).sy > iso(best.x, best.y).sy ? t : best), tiles[0]);
+      const { sx, sy } = iso(front.x, front.y);
+      const top = sy + TH / 2 + 1 - frameH(this.frame(b.type) ?? (footprintOf(b.type) > 1 ? "warehouse" : "farm"));
+      const st = status.get(b.id);
+      if (underConstruction(b, city)) this.alert(fx, sx, top, 0x8fb8e8);
+      else if (b.damaged) this.alert(fx, sx, top, 0xb0b0b0);
+      else if (st && !st.connected) this.alert(fx, sx, top, 0xe03030);
+      else if (st && !st.powered) this.alert(fx, sx, top, 0xf5e04a);
+      else if (st && st.efficiency < 1) this.alert(fx, sx, top, 0xf0a030);
+    }
+    for (let i = 0; i < N; i++) {
+      const lvl = city.zoneLevel[i];
+      if (!lvl || power.powered[i] || buildingAt.has(i) || !city.zoneType[i]) continue;
+      const x = i % W;
+      const y = (i - x) / W;
+      const kind = ZONE_KINDS[city.zoneType[i] - 1];
+      const name = this.frame(`zone_${kind}_${city.zoneDensity[i] === 1 ? "D" : "L"}${lvl}`) ?? `zone_${kind}_L1`;
+      const { sx, sy } = iso(x, y);
+      this.alert(fx, sx, sy + TH / 2 + 1 - frameH(name), 0xf5e04a);
+    }
+
+    // Cabos entre postes vizinhos (por cima das construções).
+    fx.lineStyle(1, 0x1a1a1a, 0.85);
+    for (let y = 0; y < city.height; y++)
+      for (let x = 0; x < W; x++) {
+        if (!city.wires[y * W + x]) continue;
+        const a = iso(x, y);
+        for (const [dx, dy] of [
+          [1, 0],
+          [0, 1],
+        ] as const) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < W && ny < city.height && city.wires[ny * W + nx]) {
+            const n = iso(nx, ny);
+            fx.lineBetween(a.sx - 3, a.sy - 11, n.sx - 3, n.sy - 11);
+            fx.lineBetween(a.sx + 3, a.sy - 11, n.sx + 3, n.sy - 11);
+          }
+        }
+      }
+  }
+
+  /** Cidade do último redesenho, resumida (para achar o que mudou). */
+  private snapshot: MapSnapshot | null = null;
+
+  /** Funções auxiliares do desenho de um tile (dependem da cidade e da rotação atuais). */
+  private tileContext(
+    city: CityState,
+    buildingAt: Map<number, Building>,
+    owner: (b: Building) => Building,
+    palace: boolean,
+    hall: Building | undefined,
+    syncedMaxId: number,
+    animated: boolean,
+  ) {
+    const W = city.width;
     // Vias se ligam a vizinhos compatíveis: estrada ↔ estrada/acesso/estação; rodovia ↔ rodovia/acesso;
     // trilho ↔ trilho/estação.
     const LINKS: Record<string, string[]> = {
@@ -545,11 +812,12 @@ export class CityScene extends Phaser.Scene {
       highway: ["highway", "onramp"],
       rail: ["rail", "train_station"],
     };
-    const E = (x: number, y: number) => city.elevation?.[y * city.width + x] ?? 0;
+    const E = (x: number, y: number) => city.elevation?.[y * W + x] ?? 0;
+    const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < city.height;
     /** Vias se ligam se o desnível é vencível por rampa (≤ 1) ou se uma delas é túnel (Fase 9). */
     const linked = (type: string, x: number, y: number, nx: number, ny: number) => {
-      if (nx < 0 || ny < 0 || nx >= city.width || ny >= city.height) return false;
-      const other = buildingAt.get(ny * city.width + nx)?.type ?? "";
+      if (!inside(nx, ny)) return false;
+      const other = buildingAt.get(ny * W + nx)?.type ?? "";
       if (!LINKS[type]?.includes(other)) return false;
       return Math.abs(E(x, y) - E(nx, ny)) <= 1 || other === "tunnel";
     };
@@ -562,18 +830,7 @@ export class CityScene extends Phaser.Scene {
     ] as const;
     const linkMask = (type: string, x: number, y: number) =>
       VIEW_DIRS.reduce((m, [bit, dx, dy]) => m | (linked(type, x, y, x + dx, y + dy) ? bit : 0), 0);
-    const SOIL = 0x7a5a3a;
-    const grass = BIOMES[city.biome].grass;
-    const RAMP: Record<string, number> = { road: 0x4d4d57, highway: 0x7b796f, rail: 0xa9a37e };
-
-    this.flatLayer.removeAll(true);
-    this.spriteLayer.removeAll(true);
-    this.waves = [];
-    this.foams = [];
-    this.swaying = [];
-    this.waveStep = -1;
-    const animated = this.textures.get("city").has("water_3");
-    const isSea = (x: number, y: number) => x >= 0 && y >= 0 && x < city.width && y < city.height && city.terrain[y * city.width + x] === 2;
+    const isSea = (x: number, y: number) => inside(x, y) && city.terrain[y * W + x] === 2;
     // Vizinhos na máscara das arestas: 1 = x−1, 2 = y−1, 4 = x+1, 8 = y+1 (e para onde a aresta aponta na tela).
     const EDGES = [
       [1, ...viewStep(-1, 0), -1, -1],
@@ -581,258 +838,198 @@ export class CityScene extends Phaser.Scene {
       [4, ...viewStep(1, 0), 1, 1],
       [8, ...viewStep(0, 1), -1, 1],
     ] as const;
-    const [frontX, frontY] = [viewStep(1, 0), viewStep(0, 1)];
     /** Faixa de areia: terra colada no mar e no máximo 1 degrau acima dele. */
     const isBeach = (x: number, y: number) =>
-      animated && city.terrain[y * city.width + x] === 0 && E(x, y) <= 1 && EDGES.some(([, dx, dy]) => isSea(x + dx, y + dy));
-    const hall = city.buildings.find((b) => b.type === "cityhall");
-    const palace = !!hall && city.buildings.filter((b) => b.type === "cityhall_wing" && b.y === hall.y && Math.abs(b.x - hall.x) === 1).length === 2;
-    this.lotG.clear();
-    const fx = this.fxG.clear();
-    // 2,5D: sombra projetada no chão (luz vindo de cima-esquerda), proporcional à altura.
-    const shadows = this.buildG.clear();
-    shadows.fillStyle(0x0b0820, 0.28);
-    const castShadow = (sx: number, sy: number, height: number, scale = 0.85) => {
-      const hw = (TW / 2) * scale;
-      const hh = (TH / 2) * scale;
-      const len = Math.min(26, Math.max(3, height * 0.55));
-      const dx = len;
-      const dy = len / 2;
-      const T = [sx, sy - hh];
-      const R = [sx + hw, sy];
-      const B = [sx, sy + hh];
-      shadows.fillPoints(
-        [
-          new V(T[0], T[1]),
-          new V(R[0], R[1]),
-          new V(B[0], B[1]),
-          new V(B[0] + dx, B[1] + dy),
-          new V(R[0] + dx, R[1] + dy),
-          new V(T[0] + dx, T[1] + dy),
-        ],
-        true,
-      );
+      animated && city.terrain[y * W + x] === 0 && E(x, y) <= 1 && EDGES.some(([, dx, dy]) => isSea(x + dx, y + dy));
+    return {
+      city, buildingAt, owner, palace, hall, syncedMaxId, animated, E, inside, linked, linkMask, isBeach, EDGES,
+      front: [viewStep(1, 0), viewStep(0, 1)] as const,
+      grass: BIOMES[city.biome].grass,
+      // Profundidade: diagonais (x + y na vista) crescentes. No chão, cada diagonal tem 4 subcamadas
+      // (terreno → espuma → paredões → vias e lotes): morros escondem o que há atrás.
+      span: Math.max(W, city.height),
     };
-    // Ordem de profundidade: diagonais (x + y) crescentes. Na camada de chão, cada diagonal desenha
-    // terreno, paredões (penhascos e rampas) e lotes antes da seguinte — morros escondem o que há atrás.
-    for (let d = 0; d <= city.width + city.height - 2; d++) {
-      const x0 = Math.max(0, d - city.height + 1);
-      const x1 = Math.min(d, city.width - 1);
-      for (let vx = x0; vx <= x1; vx++) {
-        const [x, y] = toWorld(vx, d - vx);
-        const i = y * city.width + x;
-        const { sx, sy } = iso(x, y);
-        const v = tileHash(city.seed, x, y) & 1;
-        const t = city.terrain[i];
-        // Faixa de areia: terra no nível do mar, colada nele.
-        const beach = !t && isBeach(x, y);
-        const name = (t ? this.frame(`water_${v}`) : this.frame(beach ? `beach_${v}` : `ground_${city.biome}_${v}`)) ?? "ground_plains_0";
-        const img = this.add.image(sx, sy, "city", name);
-        if (t === 2) img.setTint(0x8ab0d8); // mar: azul mais profundo
-        this.flatLayer.add(img);
-        if (t && animated) {
-          this.waves.push({ img, k: (x + y * 3 + v) & 3, slow: t !== 2 });
-          // Espuma nas arestas do mar que tocam a terra (vai e volta com as ondas).
-          if (t === 2) {
-            for (const [mask, dx, dy, ox, oy] of EDGES) {
-              const nx = x + dx;
-              const ny = y + dy;
-              if (nx < 0 || ny < 0 || nx >= city.width || ny >= city.height) continue;
-              const ni = ny * city.width + nx;
-              if (!isBeach(nx, ny)) continue;
-              const foam = this.add.image(sx, sy, "city", `foam_${mask}`);
-              this.flatLayer.add(foam);
-              this.foams.push({ img: foam, x: sx, y: sy, dx: -ox, dy: -oy, ph: (x + y) * 0.7, d: -1 });
-            }
-          }
-        }
-      }
-      const g = this.add.graphics();
-      this.flatLayer.add(g);
-      for (let vx = x0; vx <= x1; vx++) {
-        const [x, y] = toWorld(vx, d - vx);
-        const i = y * city.width + x;
-        const { sx, sy } = iso(x, y);
-        const e = E(x, y);
-        const here = buildingAt.get(i);
-        const water = city.terrain[i] !== 0;
-        // Paredões: faces de frente (+x à direita, +y à esquerda) até a altura do vizinho; na borda
-        // do mapa, até a base (efeito maquete).
-        for (const [nx, ny, side] of [
-          [x + frontX[0], y + frontX[1], "R"],
-          [x + frontY[0], y + frontY[1], "L"],
-        ] as const) {
-          const edge = nx < 0 || ny < 0 || nx >= city.width || ny >= city.height;
-          const en = edge ? -0.75 : E(nx, ny);
-          if (e <= en) continue;
-          const dh = (e - en) * EH;
-          const A = side === "R" ? [sx + TW / 2, sy] : [sx - TW / 2, sy];
-          const B = [sx, sy + TH / 2];
-          const other = edge ? undefined : buildingAt.get(ny * city.width + nx);
-          const ramp = here && other && Math.abs(e - en) === 1 && RAMP[here.type] && linked(here.type, x, y, nx, ny);
-          const sand = !water && !ramp && isBeach(x, y);
-          const base = water ? 0x2f558f : ramp ? RAMP[here!.type] : sand ? 0xcdb070 : SOIL;
-          g.fillStyle(shade(base, side === "R" ? 0.95 : 0.75), 1);
-          g.fillPoints([new V(A[0], A[1]), new V(B[0], B[1]), new V(B[0], B[1] + dh), new V(A[0], A[1] + dh)], true);
-          if (ramp && here!.type !== "rail") {
-            // Faixa central da rampa.
-            g.lineStyle(1, here!.type === "road" ? 0xe8c94a : 0xf4f1e8, 1);
-            g.lineBetween((A[0] + B[0]) / 2, (A[1] + B[1]) / 2, (A[0] + B[0]) / 2, (A[1] + B[1]) / 2 + dh);
-          } else if (!water && !ramp) {
-            // Beirada de grama e estratos do solo.
-            g.lineStyle(1, sand ? 0xf0dca8 : grass, 1);
-            g.lineBetween(A[0], A[1] + 1, B[0], B[1] + 1);
-            g.lineStyle(1, shade(base, 0.6), 0.6);
-            for (let k = EH; k < dh; k += EH) g.lineBetween(A[0], A[1] + k, B[0], B[1] + k);
-          }
-        }
-        // Pilares da ponte (via sobre a água).
-        if (here && water && BUILDINGS[here.type].linear) {
-          g.fillStyle(0x5a4a3a, 1);
-          g.fillRect(sx - 9, sy + 2, 2, 4);
-          g.fillRect(sx + 7, sy + 2, 2, 4);
-        }
-      }
-      for (let vx = x0; vx <= x1; vx++) {
-        const [x, y] = toWorld(vx, d - vx);
-        const i = y * city.width + x;
-        const { sx, sy } = iso(x, y);
-        const b = buildingAt.get(i);
-        const zone = city.zoneType[i];
-        const baseY = sy + TH / 2 + 1; // vértice inferior do tile + 1 px do contorno
+  }
 
-        if (b && (BUILDINGS[b.type].linear || b.type === "onramp")) {
-          const frame = b.type === "onramp" ? "onramp" : `${b.type}_${linkMask(b.type, x, y)}`;
-          const img = this.add.image(sx, sy, "city", this.frame(frame) ?? `road_0`).setAlpha(b.id > syncedMaxId ? 0.75 : 1);
-          // Estrada sem verba: desgaste (marrom) e danificada (avermelhada, sem conexão).
-          const cond = b.condition ?? 100;
-          if (cond < 30) img.setTint(0xb05a40);
-          else if (cond < 70) img.setTint(0xc8a888);
-          this.flatLayer.add(img);
-          if (city.terrain[i] !== 0) img.setTint(0xd8d0c0); // ponte: tabuleiro mais claro
-        } else if (b && palace && (b.type === "cityhall" || b.type === "cityhall_wing")) {
-          // Palácio de 3 tiles: um sprite só, fatiado por tile para respeitar a ordem de profundidade.
-          const c = iso(hall!.x, hall!.y);
-          const flip = ROT === 1 || ROT === 3;
-          const img = (flip ? this.add.image(c.sx, c.sy + TH + 1, this.mirroredPalace()) : this.add.image(c.sx, c.sy + TH + 1, "city", "cityhall")).setOrigin(0.5, 1);
-          const w = img.width;
-          // Posição da fatia na vista: −1 = ala de trás, 0 = centro, 1 = ala da frente. Com a câmera
-          // de lado (90°/270°) o palácio corre no outro eixo: o sprite é espelhado.
-          const k = (b.x - hall!.x) * (ROT === 0 || ROT === 1 ? 1 : -1);
-          // De lado, a ala da frente fica à esquerda na tela (o sprite espelhado é uma textura própria).
-          const part = flip ? -k : k;
-          if (part < 0) img.setCrop(0, 0, w / 2 - 8, img.height);
-          else if (part === 0) img.setCrop(w / 2 - 8, 0, 16, img.height);
-          else img.setCrop(w / 2 + 8, 0, w / 2 - 8, img.height);
-          this.spriteLayer.add(img);
-          castShadow(sx, sy, k === 0 ? 20 : 14);
-        } else if (b && (b.type === "part" || footprintOf(b.type) > 1)) {
-          // Construção grande: um sprite só, desenhado no tile da frente (o de maior profundidade na vista).
-          const owner = anchorOf(city, b);
-          const tiles = footprintTiles(owner);
-          const front = tiles.reduce((best, t) => (iso(t.x, t.y).sy > iso(best.x, best.y).sy ? t : best), tiles[0]);
-          if (front.x === x && front.y === y) {
-            const n = footprintOf(owner.type);
-            const img = this.add.image(sx, baseY, "city", this.frame(owner.type) ?? "warehouse").setOrigin(0.5, 1).setAlpha(owner.id > syncedMaxId ? 0.75 : 1);
-            this.spriteLayer.add(img);
-            for (const t of tiles) {
-              const p = iso(t.x, t.y);
-              castShadow(p.sx, p.sy, Math.min(14, Math.max(6, img.height - TH * n)));
-            }
-            const st = status.get(owner.id);
-            const top = baseY - img.height;
-            if (underConstruction(owner, city)) {
-              img.setAlpha(0.5);
-              this.alert(fx, sx, top, 0x8fb8e8);
-            } else if (owner.damaged) {
-              img.setTint(0x6a5a5a);
-              this.alert(fx, sx, top, 0xb0b0b0);
-            } else if (st && !st.connected) this.alert(fx, sx, top, 0xe03030);
-            else if (st && !st.powered) this.alert(fx, sx, top, 0xf5e04a);
-            else if (st && st.efficiency < 1) this.alert(fx, sx, top, 0xf0a030);
-          }
-        } else if (b) {
-          const name = this.frame(b.type) ?? "farm";
-          const img = this.add.image(sx, baseY, "city", name).setOrigin(0.5, 1).setAlpha(b.id > syncedMaxId ? 0.75 : 1);
-          this.spriteLayer.add(img);
-          castShadow(sx, sy, img.height - TH);
-          const st = status.get(b.id);
-          const top = baseY - img.height;
-          // Danificada por desastre: escurecida e com alerta cinza até o reparo.
-          if (underConstruction(b, city)) {
-            // Obra longa: translúcida até ficar pronta.
-            img.setAlpha(0.5);
-            this.alert(fx, sx, top, 0x8fb8e8);
-          } else if (b.damaged) {
-            img.setTint(0x6a5a5a);
-            this.alert(fx, sx, top, 0xb0b0b0);
-          } else if (st && !st.connected) this.alert(fx, sx, top, 0xe03030);
-          else if (st && !st.powered) this.alert(fx, sx, top, 0xf5e04a);
-          else if (st && st.efficiency < 1) this.alert(fx, sx, top, 0xf0a030);
-        } else if (zone) {
-          const kind = ZONE_KINDS[zone - 1];
-          const lvl = city.zoneLevel[i];
-          const dense = city.zoneDensity[i] === 1;
-          if (lvl === 0) {
-            // Lote vazio: terreno tingido com a cor da zona (mais forte se denso).
-            const color = ZONES[kind].color;
-            const lg = this.add.graphics();
-            this.flatLayer.add(lg);
-            lg.fillStyle(color, dense ? 0.5 : 0.32);
-            this.diamond(lg, sx, sy, 0.9);
-            lg.lineStyle(1, shade(color, 0.6), 0.85);
-            this.diamondOutline(lg, sx, sy, 0.9);
-          } else {
-            const name = this.frame(`zone_${kind}_${dense ? "D" : "L"}${lvl}`) ?? `zone_${kind}_L1`;
-            const img = this.add.image(sx, baseY, "city", name).setOrigin(0.5, 1);
-            this.spriteLayer.add(img);
-            castShadow(sx, sy, img.height - TH);
-            if (!power.powered[i]) this.alert(fx, sx, baseY - img.height, 0xf5e04a);
-          }
-        }
-        // Árvores (Fase 9): camada real; somem quando o tile é ocupado.
-        if (!b && city.trees?.[i] && !city.zoneLevel[i] && !city.wires[i] && city.terrain[i] === 0) {
-          const name = this.frame(`decor_${city.biome}_${tileHash(city.seed ^ 0x9e37, x, y) & 1}`);
-          if (name) {
-            // Copa e tronco separados: a copa balança 1 px com o vento.
-            const trunk = this.add.image(sx, baseY, "city", name).setOrigin(0.5, 1);
-            const crown = this.add.image(sx, baseY, "city", name).setOrigin(0.5, 1);
-            const cut = trunk.height - 8;
-            trunk.setCrop(0, cut, trunk.width, 8);
-            crown.setCrop(0, 0, crown.width, cut);
-            this.spriteLayer.add(trunk);
-            this.spriteLayer.add(crown);
-            this.swaying.push({ img: crown, x: sx, ph: (x * 7 + y * 13) % 6.28, wx: sx, off: 0 });
-            castShadow(sx, sy, 12, 0.5);
-          }
-        }
+  /** Sprites (e sombras) de um tile. */
+  private tileOps(c: ReturnType<CityScene["tileContext"]>, x: number, y: number) {
+    const { city, buildingAt, E, EDGES, span } = c;
+    const W = city.width;
+    const [vx, vy] = toView(x, y);
+    const d = vx + vy;
+    const flatDepth = (sub: number) => ((d * 4 + sub) * span + vx) * 4;
+    const spriteDepth = (k: number) => (d * span + vx) * 4 + k;
+    const i = y * W + x;
+    const { sx, sy } = iso(x, y);
+    const flat: SpriteOp[] = [];
+    const sprites: SpriteOp[] = [];
+    const shadows: Shadow[] = [];
+    const e = E(x, y);
+    const t = city.terrain[i];
+    const water = t !== 0;
+    const b = buildingAt.get(i);
+    const v = tileHash(city.seed, x, y) & 1;
 
-        if (city.wires[i]) {
-          this.spriteLayer.add(this.add.image(sx, sy + 3, "city", "power_pole").setOrigin(0.5, 1));
-        }
+    // 1) Terreno (e espuma do mar nas arestas que tocam a praia).
+    const beach = !t && c.isBeach(x, y);
+    const ground = (t ? this.frame(`water_${v}`) : this.frame(beach ? `beach_${v}` : `ground_${city.biome}_${v}`)) ?? "ground_plains_0";
+    flat.push({ frame: ground, x: sx, y: sy, depth: flatDepth(0), tint: t === 2 ? 0x8ab0d8 : undefined, wave: t && c.animated ? { k: (x + y * 3 + v) & 3, slow: t !== 2 } : undefined });
+    if (t === 2 && c.animated) {
+      for (const [mask, dx, dy, ox, oy] of EDGES) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (!c.inside(nx, ny) || !c.isBeach(nx, ny)) continue;
+        flat.push({ frame: `foam_${mask}`, x: sx, y: sy, depth: flatDepth(1) + (mask & 3), foam: { dx: -ox, dy: -oy, ph: (x + y) * 0.7 } });
       }
     }
 
-    // Cabos entre postes vizinhos (por cima das construções).
-    fx.lineStyle(1, 0x1a1a1a, 0.85);
-    for (let y = 0; y < city.height; y++)
-      for (let x = 0; x < city.width; x++) {
-        if (!city.wires[y * city.width + x]) continue;
-        const a = iso(x, y);
-        for (const [dx, dy] of [
-          [1, 0],
-          [0, 1],
-        ] as const) {
-          const nx = x + dx;
-          const ny = y + dy;
-          if (nx < city.width && ny < city.height && city.wires[ny * city.width + nx]) {
-            const n = iso(nx, ny);
-            fx.lineBetween(a.sx - 3, a.sy - 11, n.sx - 3, n.sy - 11);
-            fx.lineBetween(a.sx + 3, a.sy - 11, n.sx + 3, n.sy - 11);
-          }
+    // 2) Paredões: faces de frente até a altura do vizinho; na borda do mapa, até a base (maquete).
+    const [fX, fY] = c.front;
+    for (const [nx, ny, side] of [
+      [x + fX[0], y + fX[1], "R"],
+      [x + fY[0], y + fY[1], "L"],
+    ] as const) {
+      const edge = !c.inside(nx, ny);
+      const en = edge ? -0.75 : E(nx, ny);
+      if (e <= en) continue;
+      const dh = (e - en) * EH;
+      const other = edge ? undefined : buildingAt.get(ny * W + nx);
+      const ramp = b && other && Math.abs(e - en) === 1 && RAMPS.has(b.type) && c.linked(b.type, x, y, nx, ny);
+      const kind = water ? "water" : ramp ? b!.type : c.isBeach(x, y) ? "sand" : "soil";
+      flat.push({ tex: this.cliffTex(side, dh, kind, c.grass), x: side === "R" ? sx : sx - TW / 2, y: sy, ox: 0, oy: 0, depth: flatDepth(2) + (side === "R" ? 0 : 1) });
+    }
+    if (b && water && BUILDINGS[b.type].linear) flat.push({ tex: this.pillarTex(), x: sx - 9, y: sy + 2, ox: 0, oy: 0, depth: flatDepth(2) + 2 });
+
+    // 3) Vias, lotes, construções, árvores e postes.
+    const zone = city.zoneType[i];
+    const baseY = sy + TH / 2 + 1; // vértice inferior do tile + 1 px do contorno
+    const unsynced = (id: number) => (id > c.syncedMaxId ? 0.75 : 1);
+    const look = (o: Building, op: SpriteOp) => {
+      if (underConstruction(o, city)) op.alpha = 0.5; // obra longa: translúcida até ficar pronta
+      else if (o.damaged) op.tint = 0x6a5a5a; // danificada por desastre: escurecida até o reparo
+      return op;
+    };
+    if (b && (BUILDINGS[b.type].linear || b.type === "onramp")) {
+      const frame = b.type === "onramp" ? "onramp" : `${b.type}_${c.linkMask(b.type, x, y)}`;
+      // Estrada sem verba: desgaste (marrom) e danificada (avermelhada, sem conexão). Ponte: tabuleiro claro.
+      const cond = b.condition ?? 100;
+      const tint = water ? 0xd8d0c0 : cond < 30 ? 0xb05a40 : cond < 70 ? 0xc8a888 : undefined;
+      flat.push({ frame: this.frame(frame) ?? "road_0", x: sx, y: sy, depth: flatDepth(3), alpha: unsynced(b.id), tint });
+    } else if (b && c.palace && (b.type === "cityhall" || b.type === "cityhall_wing")) {
+      // Palácio de 3 tiles: um sprite só, fatiado por tile para respeitar a ordem de profundidade.
+      const hall = c.hall!;
+      const p = iso(hall.x, hall.y);
+      const flip = ROT === 1 || ROT === 3;
+      const f = this.textures.getFrame("city", "cityhall");
+      const w = f.width;
+      // Posição da fatia na vista: −1 = ala de trás, 0 = centro, 1 = ala da frente. Com a câmera
+      // de lado (90°/270°) o palácio corre no outro eixo: o sprite é espelhado.
+      const k = (b.x - hall.x) * (ROT === 0 || ROT === 1 ? 1 : -1);
+      const part = flip ? -k : k;
+      const crop: [number, number, number, number] = part < 0 ? [0, 0, w / 2 - 8, f.height] : part === 0 ? [w / 2 - 8, 0, 16, f.height] : [w / 2 + 8, 0, w / 2 - 8, f.height];
+      sprites.push(flip ? { tex: this.mirroredPalace(), x: p.sx, y: p.sy + TH + 1, oy: 1, crop, depth: spriteDepth(0) } : { frame: "cityhall", x: p.sx, y: p.sy + TH + 1, oy: 1, crop, depth: spriteDepth(0) });
+      shadows.push([sx, sy, k === 0 ? 20 : 14, 0.85]);
+    } else if (b && (b.type === "part" || footprintOf(b.type) > 1)) {
+      // Construção grande: um sprite só, desenhado no tile da frente (o de maior profundidade na vista).
+      const o = c.owner(b);
+      const tiles = footprintTiles(o);
+      const front = tiles.reduce((best, t) => (iso(t.x, t.y).sy > iso(best.x, best.y).sy ? t : best), tiles[0]);
+      if (front.x === x && front.y === y) {
+        const n = footprintOf(o.type);
+        const name = this.frame(o.type) ?? "warehouse";
+        const h = this.textures.getFrame("city", name).height;
+        sprites.push(look(o, { frame: name, x: sx, y: baseY, oy: 1, alpha: unsynced(o.id), depth: spriteDepth(0) }));
+        for (const t of tiles) {
+          const p = iso(t.x, t.y);
+          shadows.push([p.sx, p.sy, Math.min(14, Math.max(6, h - TH * n)), 0.85]);
         }
       }
+    } else if (b) {
+      const name = this.frame(b.type) ?? "farm";
+      const h = this.textures.getFrame("city", name).height;
+      sprites.push(look(b, { frame: name, x: sx, y: baseY, oy: 1, alpha: unsynced(b.id), depth: spriteDepth(0) }));
+      shadows.push([sx, sy, h - TH, 0.85]);
+    } else if (zone) {
+      const kind = ZONE_KINDS[zone - 1];
+      const lvl = city.zoneLevel[i];
+      const dense = city.zoneDensity[i] === 1;
+      if (lvl === 0) {
+        flat.push({ tex: this.lotTex(ZONES[kind].color, dense), x: sx, y: sy, depth: flatDepth(3) });
+      } else {
+        const name = this.frame(`zone_${kind}_${dense ? "D" : "L"}${lvl}`) ?? `zone_${kind}_L1`;
+        sprites.push({ frame: name, x: sx, y: baseY, oy: 1, depth: spriteDepth(0) });
+        shadows.push([sx, sy, this.textures.getFrame("city", name).height - TH, 0.85]);
+      }
+    }
+    // Árvores (Fase 9): camada real; somem quando o tile é ocupado.
+    if (!b && city.trees?.[i] && !city.zoneLevel[i] && !city.wires[i] && !water) {
+      const name = this.frame(`decor_${city.biome}_${tileHash(city.seed ^ 0x9e37, x, y) & 1}`);
+      if (name) {
+        // Copa e tronco separados: a copa balança 1 px com o vento.
+        const f = this.textures.getFrame("city", name);
+        const cut = f.height - 8;
+        sprites.push({ frame: name, x: sx, y: baseY, oy: 1, crop: [0, cut, f.width, 8], depth: spriteDepth(1) });
+        sprites.push({ frame: name, x: sx, y: baseY, oy: 1, crop: [0, 0, f.width, cut], depth: spriteDepth(2), sway: { ph: (x * 7 + y * 13) % 6.28 } });
+        shadows.push([sx, sy, 12, 0.5]);
+      }
+    }
+    if (city.wires[i]) sprites.push({ frame: "power_pole", x: sx, y: sy + 3, oy: 1, depth: spriteDepth(3) });
+
+    const flatCount = flat.length;
+    for (const op of sprites) flat.push(op);
+    return { ops: flat, flatCount, shadows };
   }
+
+  /** Sprites de cada tile, a descrição (ops) com que foram criados e as sombras que projetam. */
+  private tiles = new Map<number, { ops: SpriteOp[]; objs: Phaser.GameObjects.Image[]; shadows: Shadow[]; anims: (() => void)[] }>();
+  /** Quantos tiles o último redesenho recriou (para medir; 0 = nada mudou na tela). */
+  lastChangedTiles = 0;
+
+  /** Recria os sprites de um tile só se a descrição mudou. Devolve true se recriou. */
+  private syncTile(i: number, ops: SpriteOp[], flatCount: number, shadows: Shadow[]): boolean {
+    const old = this.tiles.get(i);
+    if (old && old.ops.length === ops.length && old.ops.every((o, k) => sameOp(o, ops[k]))) {
+      old.shadows = shadows;
+      return false;
+    }
+    if (old) this.dropTile(old);
+    const anims: (() => void)[] = [];
+    const objs = ops.map((op, k) => {
+      const img = new Phaser.GameObjects.Image(this, op.x, op.y, op.tex ?? "city", op.tex ? undefined : op.frame);
+      img.setOrigin(op.ox ?? 0.5, op.oy ?? 0.5).setDepth(op.depth);
+      if (op.alpha !== undefined) img.setAlpha(op.alpha);
+      if (op.tint !== undefined) img.setTint(op.tint);
+      if (op.crop) img.setCrop(...op.crop);
+      (k < flatCount ? this.flatLayer : this.spriteLayer).add(img);
+      // Ambiente vivo: o mar ondula, a espuma vai e volta e as copas balançam (ver ambient).
+      if (op.wave) {
+        const w = { img, k: op.wave.k, slow: op.wave.slow };
+        this.waves.add(w);
+        anims.push(() => this.waves.delete(w));
+      }
+      if (op.foam) {
+        const f = { img, x: op.x, y: op.y, dx: op.foam.dx, dy: op.foam.dy, ph: op.foam.ph, d: -1 };
+        this.foams.add(f);
+        anims.push(() => this.foams.delete(f));
+      }
+      if (op.sway) {
+        const t = { img, x: op.x, ph: op.sway.ph, wx: op.x, off: 0 };
+        this.swaying.add(t);
+        anims.push(() => this.swaying.delete(t));
+      }
+      return img;
+    });
+    this.tiles.set(i, { ops, objs, shadows, anims });
+    return true;
+  }
+
+  /** Apaga os sprites de um tile (e tira-os das animações). */
+  private dropTile(entry: { objs: Phaser.GameObjects.Image[]; anims: (() => void)[] }) {
+    for (const o of entry.objs) o.destroy();
+    for (const off of entry.anims) off();
+  }
+
+
 
   /** Camadas de visualização (energia, zonas) por cima de tudo. */
   private drawOverlay(city: CityState) {
