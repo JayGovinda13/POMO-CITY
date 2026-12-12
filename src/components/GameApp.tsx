@@ -29,8 +29,9 @@ export function GameApp() {
       if (!e.persisted) navigator.sendBeacon("/api/session/leave");
     };
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      // Só no foco: na pausa sair não tem custo, então não há por que perguntar.
       // O navegador mostra um aviso genérico de "sair da página?".
-      e.preventDefault();
+      if (useGame.getState().phase === "focus") e.preventDefault();
     };
     window.addEventListener("pagehide", onHide);
     window.addEventListener("beforeunload", onBeforeUnload);

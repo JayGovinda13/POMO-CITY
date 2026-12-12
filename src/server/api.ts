@@ -8,6 +8,7 @@ import {
   ZONES,
   RESOURCE_IDS,
   ORDINANCES,
+  MAX_QUEUE,
   TECHS,
   LAWS,
   type LawId,
@@ -46,12 +47,30 @@ export function snapshot(rec: PlayerRecord, extra: Record<string, unknown> = {})
 export const fail = (status: number, error: string, extra: Record<string, unknown> = {}) =>
   NextResponse.json({ error, ...extra }, { status });
 
-const MAX_COMMANDS = 500;
+/** Rejeição de um comando da fila (mesmo formato que `applyCommands` devolve). */
+export type Rejected = { index: number; command: Command; error: string };
+
+/**
+ * Fila da pausa: valida o formato e aplica até MAX_QUEUE comandos. O que passar do limite
+ * volta como rejeitado (em vez de recusar a fila inteira, o que travava o início do foco).
+ */
+export function parseQueue(raw: unknown): { commands: Command[]; overflow: Rejected[] } | null {
+  if (raw === undefined) return { commands: [], overflow: [] };
+  if (!Array.isArray(raw)) return null;
+  const commands = parseCommands(raw.slice(0, MAX_QUEUE));
+  if (!commands) return null;
+  const overflow = raw.slice(MAX_QUEUE).map((command, i) => ({
+    index: MAX_QUEUE + i,
+    command: command as Command,
+    error: `Limite de ${MAX_QUEUE} obras por pausa`,
+  }));
+  return { commands, overflow };
+}
 
 /** Valida o formato da fila vinda do cliente; a validação de regras fica na simulação. */
 export function parseCommands(raw: unknown): Command[] | null {
   if (raw === undefined) return [];
-  if (!Array.isArray(raw) || raw.length > MAX_COMMANDS) return null;
+  if (!Array.isArray(raw) || raw.length > MAX_QUEUE) return null;
   const out: Command[] = [];
   const num = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
   for (const c of raw) {

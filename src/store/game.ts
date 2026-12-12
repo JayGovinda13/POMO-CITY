@@ -16,6 +16,7 @@ import {
   type TerraformAction,
   type MapOptions,
   RESOURCES,
+  MAX_QUEUE,
   anchorAt,
   buildCost,
   quoteMaterials,
@@ -62,6 +63,8 @@ interface ServerSnapshot {
   report?: CycleReport;
   rejected?: { index: number; command: Command; error: string }[];
   error?: string;
+  /** Motivo do erro, para o cliente reagir (ex.: "bad_queue", "not_founded"). */
+  code?: string;
 }
 
 interface GameStore {
@@ -177,6 +180,11 @@ export const useGame = create<GameStore>()(
           set({ phase: "idle", endsAt: null });
           return;
         }
+        // Cidade ainda não fundada: a pausa espera (sem relógio) até a região ser escolhida.
+        if (state && !state.regionId) {
+          set({ phase: "break", endsAt: null });
+          return;
+        }
         const secs = cfg ? (long ? cfg.longBreakSeconds : cfg.breakSeconds) : 300;
         set({ phase: "break", endsAt: Date.now() + secs * 1000 });
       };
@@ -284,6 +292,12 @@ export const useGame = create<GameStore>()(
           set({ busy: true });
           try {
             const snap = await call("/api/session/exit", { commands: get().pending });
+            if (snap.code === "bad_queue") {
+              const fresh = await call("/api/city");
+              if (fresh.state) accept(fresh, []);
+              set({ draft: [] });
+              return get().showToast("As obras desta pausa não puderam ser enviadas e foram descartadas. Tente sair de novo.");
+            }
             if (snap.error) return get().showToast(snap.error);
             accept(snap, []);
             set({ screen: "menu", phase: "idle", endsAt: null, report: null });
@@ -315,6 +329,8 @@ export const useGame = create<GameStore>()(
               return false;
             }
             accept(snap, []);
+            // Fundou: agora sim começa a primeira pausa de planejamento, com relógio.
+            beginBreak(snap.config, snap.state);
             return true;
           } finally {
             set({ busy: false });
@@ -349,6 +365,10 @@ export const useGame = create<GameStore>()(
           if (!city) return false;
           if (phase === "focus") {
             get().showToast("Foco! A cidade só aceita obras na pausa.");
+            return false;
+          }
+          if (get().pending.length + get().draft.length >= MAX_QUEUE) {
+            get().showToast(`Limite de ${MAX_QUEUE} obras por pausa: comece o foco para enviá-las.`);
             return false;
           }
           // Materiais que faltam viram compra no mercado: o jogador vê quanto a falta custou.
@@ -420,6 +440,18 @@ export const useGame = create<GameStore>()(
               const fresh = await call("/api/city");
               accept(fresh);
               return;
+            }
+            if (snap.code === "bad_queue") {
+              // Fila que o servidor não entende (ex.: salva por uma versão antiga do jogo):
+              // descarta e sincroniza, em vez de tentar de novo para sempre.
+              const fresh = await call("/api/city");
+              if (fresh.state) accept(fresh, []);
+              set({ draft: [] });
+              throw new Error("As obras desta pausa não puderam ser enviadas e foram descartadas.");
+            }
+            if (snap.code === "not_founded") {
+              set({ phase: "break", endsAt: null });
+              throw new Error(snap.error);
             }
             if (snap.error) throw new Error(snap.error);
             accept(snap, []);
