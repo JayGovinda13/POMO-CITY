@@ -96,7 +96,7 @@ export function TitleScreen() {
           <p className="text-[11px] leading-relaxed text-zinc-500">
             Foco e pausa se alternam sozinhos enquanto você estiver no jogo. Na <strong>pausa</strong> você pode sair quando quiser, sem prejuízo; sair
             no meio do <strong>foco</strong> quebra o ciclo e causa um desastre (bloquear o celular e voltar até 15 min depois
-            do fim do foco não conta). Ao voltar a um jogo salvo, a sequência recomeça do primeiro ciclo (Rank D).
+            do fim do foco não conta). Ao voltar no mesmo dia, a sequência continua; num dia novo, ela recomeça do primeiro ciclo (Rank D).
           </p>
           <MusicButton variant="full" />
           <DonateButton variant="full" />

@@ -62,8 +62,11 @@ Para rodar o Supabase local com Docker: `npx supabase start` (o `supabase/config
 - **Abandonar o foco**, ou fechar o jogo no meio dele, causa um **desastre** e a sequência cai.
 - **Bloquear o celular** durante o foco não conta como sair, desde que você volte até 15 minutos
   depois do fim do foco. O servidor conclui o ciclo normalmente.
-- **Ao voltar a um jogo salvo** (Continuar), a sequência recomeça do primeiro ciclo: os recursos
+- **Ao voltar a um jogo salvo** (Continuar) **no mesmo dia**, a sequência continua (com o decaimento
+  normal de −2 depois de 90 min parado). **Num dia novo**, ela recomeça do primeiro ciclo: os recursos
   saem com Rank D.
+- **Constância:** fazer 4 focos no dia, dias seguidos, soma +3% de pesquisa por dia (até +30%). Um dia
+  sem a meta zera a constância. Aparece no cronômetro (📅) e no jornal.
 
 O **foco acelera a cidade**: um Rank mais alto desenvolve mais lotes por ciclo.
 O indicador **R/C/I** mostra que tipo de zona a cidade pede.
@@ -254,6 +257,15 @@ Cada faixa precisa de coisas diferentes (painel ⏳): **crianças** de escola, l
 **jovens** (16–24) de estudo ou emprego, lazer e moradia; **adultos** de emprego, hospital, caminho até o
 trabalho e segurança; **idosos** de hospital, renda de aposentadoria e praça. O que falta pesa no humor (criança
 sem escola −1, idoso sem hospital −2, etc., só em cidades de 40 moradores ou mais) e no voto.
+
+## Grandes projetos
+
+Em **🏛 Orçamento → Projetos**, a cidade investe o caixa que sobra em obras coletivas, pagas aos poucos
+(aportes a partir de $100): Exposição Universal, Teatro Municipal, Hospital-escola, Grande avenida,
+Saneamento integral, Estádio, Metrô e Parque tecnológico. Cada um libera num ano e com uma população
+mínima, custa de $2.500 a $25.000 (×0,85 no Fácil, ×1,25 no Difícil) e, quando pago por inteiro, é
+inaugurado no fim do próximo foco, com manchete no jornal e um bônus permanente (impostos, pesquisa,
+saúde, vias, poluição…). Código em `src/sim/projects.ts`.
 
 ## Orçamento
 

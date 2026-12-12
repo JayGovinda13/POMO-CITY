@@ -65,6 +65,8 @@ import { lawCost, lawTaxIndustry } from "./laws";
 import { carryingCost, isDown, storageCostOf, stockValue, underConstruction } from "./lifecycle";
 import { cityFatigue } from "./laborload";
 import { eventMods, rollEvents } from "./events";
+import { countGoal, startDay } from "./constancy";
+import { inaugurate } from "./projects";
 
 /** Sequência → Rank: 1 ciclo = D, 2 = C, 3 = B, 4 = A, 5+ = S. */
 export function rankForStreak(streak: number): Rank {
@@ -635,6 +637,7 @@ export function resolveCycle(s: CityState, now: number): { state: CityState; rep
 
   const today = utcDayKey(now);
   if (next.dayKey !== today) {
+    startDay(next, today);
     next.dayKey = today;
     next.cyclesToday = 0;
   }
@@ -698,6 +701,12 @@ export function resolveCycle(s: CityState, now: number): { state: CityState; rep
     zones: { grown: 0, declined: 0 },
     jobs: { total: 0, filled: 0, unemployed: 0 },
   };
+  // Constância: bater a meta de ciclos do dia soma um dia seguido.
+  const goal = countGoal(next, today);
+  if (goal !== null) report.dayGoal = { streak: goal };
+  // Grandes projetos pagos na pausa são inaugurados agora (e saem no jornal).
+  const opened = inaugurate(next);
+  if (opened.length) report.projectsDone = opened;
   // Acima do limite diário: o ciclo conta, mas a cidade não roda (nem cobra manutenção).
   if (!rewarded) return { state: next, report };
 

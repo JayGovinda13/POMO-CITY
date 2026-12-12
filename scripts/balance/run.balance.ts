@@ -1,6 +1,7 @@
 // npm run balance — roda o robô em cenários e imprime a evolução da cidade (um ano por linha).
 import { it } from "vitest";
 import { runBot, type BotOptions, type CycleRow } from "./bot";
+import { PROJECTS, yearOfCycle, type CityState, type ProjectId } from "../../src/sim";
 
 const SCENARIOS: (BotOptions & { name: string })[] = [
   { name: "Focado (6 ciclos/dia), clima tropical", region: "salvador", cycles: 60, perDay: 6 },
@@ -54,7 +55,11 @@ function table(rows: CycleRow[]) {
 
 for (const sc of SCENARIOS) {
   it(sc.name, () => {
-    const rows = runBot(sc);
+    let end: CityState | null = null;
+    const rows = runBot(sc, (s) => (end = s));
+    const opened = Object.entries((end as CityState | null)?.projects ?? {})
+      .filter(([, p]) => p?.doneAt !== undefined)
+      .map(([id, p]) => `${PROJECTS[id as ProjectId].name} (${yearOfCycle(p!.doneAt!)})`);
     const starving = rows.filter((r) => r.starving).length;
     const brownouts = rows.filter((r) => r.brownout).length;
     const negative = rows.filter((r) => r.money < 0).length;
@@ -63,6 +68,7 @@ for (const sc of SCENARIOS) {
     console.log(
       `\n══ ${sc.name} ══\n${table(rows)}\n` +
         `fome: ${starving} ciclos · apagão: ${brownouts} · caixa negativo: ${negative} · impostos ${totalTaxes} · compras ${totalImports}\n` +
+        `grandes projetos: ${opened.join(", ") || "nenhum"}\n` +
         `obras: ${rows.flatMap((r) => r.builds.filter((b) => b !== "via" && !b.startsWith("zona"))).join(", ")}`,
     );
   });

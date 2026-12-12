@@ -188,6 +188,12 @@ export interface CityState {
   /** Decretos ativos → ciclo em que foram ativados. */
   ordinances: Partial<Record<import("./finance").OrdinanceId, number>>;
   difficulty: "facil" | "medio" | "dificil";
+  /** Grandes projetos: quanto já foi investido e o ciclo da inauguração. */
+  projects?: Partial<Record<import("./projects").ProjectId, { invested: number; doneAt?: number }>>;
+  /** Constância: dias seguidos batendo a meta de ciclos do dia, o recorde e o último dia com meta. */
+  dayStreak?: number;
+  bestDayStreak?: number;
+  goalDay?: string | null;
   // ── Fase 5: riscos ──
   insurance: { plan: "none" | "basico" | "completo"; since: number; bonusMalus: number; lastClaimCycle: number | null };
   /** Ciclos quebrados seguidos (zera ao concluir um ciclo); agrava os desastres. */
@@ -221,6 +227,7 @@ export type Command =
   | { type: "insurance"; plan: "none" | "basico" | "completo" }
   | { type: "repair"; x: number; y: number }
   | { type: "research"; tech: string | null }
+  | { type: "project"; id: import("./projects").ProjectId; amount: number }
   | { type: "renew"; x: number; y: number }
   | { type: "bill"; id: number; approve: boolean }
   | { type: "repeal"; law: import("./laws").LawId }
@@ -280,6 +287,10 @@ export interface CycleReport {
   insuranceLapsed?: boolean;
   /** Pesquisa: pontos do ciclo e tecnologias concluídas. */
   research?: { points: number; done: string[] };
+  /** Grandes projetos inaugurados neste ciclo. */
+  projectsDone?: import("./projects").ProjectId[];
+  /** Meta do dia batida neste ciclo: a constância (dias seguidos) que ela formou. */
+  dayGoal?: { streak: number };
   /** Eventos aleatórios do ciclo (e desafios cumpridos ou vencidos). */
   events?: import("./events").EventNews[];
   /** Nascimentos, mortes e casamentos do ciclo (ver demography.ts). */

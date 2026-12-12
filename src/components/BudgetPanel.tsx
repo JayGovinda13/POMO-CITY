@@ -30,10 +30,11 @@ import {
   waitingLeft,
   type InsurancePlan,
 } from "@/sim";
+import { MIN_CONTRIBUTION, PROJECTS, PROJECT_IDS, invested, isDone, projectCost, projectLock, type ProjectId } from "@/sim";
 import { useGame } from "@/store/game";
 import { Bank, Xmark } from "./icons";
 
-type Tab = "impostos" | "decretos" | "titulos" | "seguro" | "caixa";
+type Tab = "impostos" | "decretos" | "projetos" | "titulos" | "seguro" | "caixa";
 
 /** Botão "Orçamento" na barra superior. */
 export function BudgetButton() {
@@ -55,6 +56,7 @@ function BudgetModal({ onClose }: { onClose: () => void }) {
   const tabs: { id: Tab; label: string }[] = [
     { id: "impostos", label: "Impostos e verbas" },
     { id: "decretos", label: "Decretos" },
+    { id: "projetos", label: "Projetos" },
     { id: "titulos", label: "Títulos" },
     { id: "seguro", label: "Seguro" },
     { id: "caixa", label: "Livro-caixa" },
@@ -78,6 +80,7 @@ function BudgetModal({ onClose }: { onClose: () => void }) {
         <div className="min-h-0 overflow-y-auto p-3">
           {tab === "impostos" && <TaxesTab city={city} />}
           {tab === "decretos" && <OrdinancesTab city={city} />}
+          {tab === "projetos" && <ProjectsTab city={city} />}
           {tab === "titulos" && <BondsTab city={city} />}
           {tab === "seguro" && <InsuranceTab city={city} />}
           {tab === "caixa" && <LedgerTab city={city} />}
@@ -151,6 +154,71 @@ function TaxesTab({ city }: { city: CityState }) {
         Aplicar (vale a partir do próximo ciclo)
       </button>
     </div>
+  );
+}
+
+/** Grandes projetos: obras coletivas pagas aos poucos, com bônus permanente ao inaugurar. */
+function ProjectsTab({ city }: { city: CityState }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-zinc-400">
+        Invista o caixa que sobra em obras da cidade inteira. O dinheiro sai na hora; quando o projeto está pago por inteiro, ele é
+        inaugurado no fim do próximo foco e o bônus vale para sempre.
+      </p>
+      <ul className="space-y-1">
+        {PROJECT_IDS.map((id) => (
+          <ProjectRow key={id} id={id} city={city} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ProjectRow({ id, city }: { id: ProjectId; city: CityState }) {
+  const def = PROJECTS[id];
+  const cost = projectCost(city, id);
+  const paid = invested(city, id);
+  const left = cost - paid;
+  const done = isDone(city, id);
+  const lock = projectLock(city, id);
+  const steps = [...new Set([MIN_CONTRIBUTION * 5, MIN_CONTRIBUTION * 10, left].filter((v) => v > 0 && v <= left))].sort((a, b) => a - b);
+  return (
+    <li className={`border-2 p-1 ${done ? "border-emerald-700" : "border-zinc-700"}`}>
+      <div className="flex items-start gap-2">
+        <span className="flex-1">
+          <strong>{def.name}</strong>
+          {done && <span className="ml-1 text-emerald-300">inaugurado</span>}
+          <span className="block text-zinc-400">{def.description}</span>
+        </span>
+        <span className="whitespace-nowrap text-zinc-300">
+          ${paid} / ${cost}
+        </span>
+      </div>
+      {!done && (
+        <div className="mt-1 h-1.5 w-full bg-zinc-800">
+          <div className="h-full bg-amber-400" style={{ width: `${Math.min(100, (paid / cost) * 100)}%` }} />
+        </div>
+      )}
+      {!done && (
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+          {lock ? (
+            <span className="text-zinc-500">{lock}</span>
+          ) : (
+            steps.map((v) => (
+              <button
+                key={v}
+                type="button"
+                className="retro-button"
+                disabled={locked() || v > city.money}
+                onClick={() => useGame.getState().queue({ type: "project", id, amount: v })}
+              >
+                {v === left ? `Pagar o resto ($${v})` : `Investir $${v}`}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </li>
   );
 }
 

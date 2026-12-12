@@ -61,7 +61,7 @@ const STEPS: Step[] = [
         <p>
           Foco e pausa se alternam <strong>sozinhos</strong> enquanto você estiver no jogo; se a pausa acabar sem ninguém mexer, o jogo espera você clicar em Iniciar foco. Na pausa você pode sair quando quiser, sem prejuízo. Abandonar o foco ou
           fechar o jogo no meio dele causa um <strong>desastre</strong> (bloquear o celular e voltar até 15 min depois do fim do foco
-          não conta). Ao voltar a um jogo salvo, a sequência recomeça do primeiro ciclo: recursos Rank D.
+          não conta). Ao voltar no mesmo dia, a sequência continua; num dia novo, ela recomeça do primeiro ciclo (recursos Rank D). Fazer 4 focos por dia, dias seguidos, forma a <strong>constância</strong>: +3% de pesquisa por dia (até +30%).
         </p>
       </>
     ),

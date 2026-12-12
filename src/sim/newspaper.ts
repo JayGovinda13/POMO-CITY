@@ -10,6 +10,8 @@ import { RANKS, type CityState, type CycleReport, type ResourceId } from "./type
 import { QUARTER_MONTHS, rng } from "./world";
 import { TECHS, TECH_IDS } from "./tech";
 import { LAWS, PARTIES } from "./laws";
+import { PROJECTS } from "./projects";
+import { CONSTANCY_RESEARCH_MAX, CONSTANCY_RESEARCH_PER_DAY, DAILY_GOAL } from "./constancy";
 
 export interface NewsStory {
   title: string;
@@ -136,6 +138,18 @@ export function generateNewspaper(state: CityState, report: CycleReport): Newspa
   }
   // Eventos aleatórios e pesquisa viram manchete (a mais importante da estação).
   for (const e of report.events ?? []) candidates.push({ priority: e.tone === "bad" ? 70 : 58, tone: e.tone, title: e.title, body: e.body });
+  for (const id of report.projectsDone ?? []) {
+    const p = PROJECTS[id];
+    candidates.push({ priority: 66, tone: "good", title: `Inaugurado: ${p.name}!`, body: `A cidade inteira pagou a obra. ${p.description}` });
+  }
+  if (report.dayGoal && report.dayGoal.streak >= 2) {
+    candidates.push({
+      priority: 59,
+      tone: "good",
+      title: `Prefeito constante: ${report.dayGoal.streak} dias seguidos`,
+      body: `Mais um dia com a meta de ${DAILY_GOAL} focos cumprida. A constância rende pesquisa: +${Math.round(Math.min(CONSTANCY_RESEARCH_MAX, report.dayGoal.streak * CONSTANCY_RESEARCH_PER_DAY) * 100)}%.`,
+    });
+  }
   for (const id of report.research?.done ?? []) {
     const t = TECHS[id];
     if (t) candidates.push({ priority: 65, tone: "good", title: `Cientistas da cidade dominam: ${t.name}!`, body: t.description });
@@ -146,7 +160,12 @@ export function generateNewspaper(state: CityState, report: CycleReport): Newspa
   // Os outros eventos e descobertas da estação também saem no jornal (logo no começo).
   const extra: NewsStory[] = candidates
     .slice(1)
-    .filter((c) => c.priority >= 58 && c.priority <= 70 && (report.events?.some((e) => e.title === c.title) || c.title.startsWith("Cientistas")))
+    .filter(
+      (c) =>
+        c.priority >= 58 &&
+        c.priority <= 70 &&
+        (report.events?.some((e) => e.title === c.title) || c.title.startsWith("Cientistas") || c.title.startsWith("Inaugurado") || c.title.startsWith("Prefeito constante")),
+    )
     .map(({ priority: _x, ...n }) => n);
 
   // ── Notícias ──
