@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useGame } from "@/store/game";
-import { DAILY_REWARD_CAP, cyclesDoneToday, effectiveStreak, rankForStreak } from "@/sim";
+import { DAILY_GOAL, DAILY_REWARD_CAP, constancyResearch, currentDayStreak, cyclesDoneToday, effectiveStreak, rankForStreak, utcDayKey } from "@/sim";
 import { RankBadge } from "./ranks";
 import { FireFlame } from "./icons";
 import { ringBell } from "./Music";
@@ -121,6 +121,7 @@ export function Timer() {
   const tour = useGame((s) => s.tour);
   const doneToday = city ? cyclesDoneToday(city, now) : 0;
   const capped = doneToday >= DAILY_REWARD_CAP;
+  const dayStreak = city ? currentDayStreak(city, utcDayKey(now)) : 0;
 
   return (
     <div className="retro-panel pointer-events-auto mx-auto flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 px-2 py-1.5 sm:gap-3 sm:px-3 sm:py-2">
@@ -172,6 +173,14 @@ export function Timer() {
           title={`Sequência de ${city.streak} ciclo(s)${city.streakFrozen ? " (guardada)" : ""} · ${city.cyclesToday} ciclo(s) hoje. O próximo lote sai com este Rank.`}
         >
           <FireFlame /> {city.streak} <RankBadge rank={nextRank} />
+        </span>
+      )}
+      {city && dayStreak > 0 && (
+        <span
+          className="text-emerald-300"
+          title={`Constância: ${dayStreak} dia(s) seguido(s) com a meta de ${DAILY_GOAL} focos (recorde: ${city.bestDayStreak ?? dayStreak}). Rende +${Math.round(constancyResearch({ dayStreak }) * 100)}% de pesquisa. Um dia sem a meta zera a constância.`}
+        >
+          📅 {dayStreak}
         </span>
       )}
       {city && (

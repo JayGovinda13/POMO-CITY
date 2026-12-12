@@ -9,6 +9,8 @@ import {
   RESOURCE_IDS,
   ORDINANCES,
   MAX_QUEUE,
+  PROJECTS,
+  type ProjectId,
   TECHS,
   LAWS,
   type LawId,
@@ -109,6 +111,11 @@ export function parseCommands(raw: unknown): Command[] | null {
     if (r.type === "research") {
       if (r.tech !== null && (typeof r.tech !== "string" || !Object.hasOwn(TECHS, r.tech))) return null;
       out.push({ type: "research", tech: r.tech as string | null });
+      continue;
+    }
+    if (r.type === "project") {
+      if (typeof r.id !== "string" || !Object.hasOwn(PROJECTS, r.id) || !num(r.amount)) return null;
+      out.push({ type: "project", id: r.id as ProjectId, amount: r.amount });
       continue;
     }
     if (r.type === "terraform") {

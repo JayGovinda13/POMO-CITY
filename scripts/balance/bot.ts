@@ -15,6 +15,11 @@ import {
   resolveCycle,
   stockOf,
   ZONE,
+  MIN_CONTRIBUTION,
+  PROJECT_IDS,
+  invested,
+  projectCost,
+  projectLock,
   type BuildingType,
   type CityState,
   type Command,
@@ -34,6 +39,8 @@ export interface BotOptions {
   breakChance?: number;
   /** Não produzir recursos (só importar): mede o custo de depender do mercado. */
   noProduction?: boolean;
+  /** Não investir em grandes projetos (mede o caixa parado, como antes deles). */
+  noProjects?: boolean;
   seed?: number;
   map?: MapOptions;
 }
@@ -90,6 +97,9 @@ function rand(seed: number) {
 }
 
 /** Estado final da cidade do robô (para depuração). */
+/** Caixa que o robô guarda antes de investir em grandes projetos. */
+const PROJECT_RESERVE = 1500;
+
 export function runBotState(o: BotOptions): CityState {
   let last: CityState | null = null;
   runBot(o, (s) => (last = s));
@@ -303,6 +313,15 @@ export function runBot(o: BotOptions, onEnd?: (s: CityState) => void): CycleRow[
       for (const b of s.buildings) {
         if (b.type !== "road" || s.pipes[at(b.x, b.y)] || s.money <= reserve) continue;
         tryCmd({ type: "pipe", x: b.x, y: b.y });
+      }
+
+    // Grandes projetos: o caixa acima de uma reserva vai para a próxima obra liberada.
+    if (!o.noProjects)
+      for (const id of PROJECT_IDS) {
+        const spare = Math.floor(s.money - PROJECT_RESERVE);
+        if (spare < MIN_CONTRIBUTION) break;
+        if (projectLock(s, id)) continue;
+        tryCmd({ type: "project", id, amount: Math.min(projectCost(s, id) - invested(s, id), spare) });
       }
 
     // ── Foco: o ciclo é concluído (ou abandonado) ──

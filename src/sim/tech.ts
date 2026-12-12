@@ -10,6 +10,8 @@ import { RANK_YIELD } from "./config";
 import { isDown } from "./lifecycle";
 import { lawMods } from "./laws";
 import { ordinanceMods } from "./finance";
+import { projectMods } from "./projects";
+import { constancyResearch } from "./constancy";
 import { cityYear } from "./world";
 
 /** Modificadores somados de todas as tecnologias pesquisadas (frações: 0,15 = +15%). */
@@ -172,7 +174,7 @@ export const TECHS: Record<string, TechDef> = {
 export const TECH_IDS = Object.keys(TECHS);
 
 /** Soma dos modificadores das tecnologias pesquisadas. */
-export function techMods(s: Pick<CityState, "techs"> & Partial<Pick<CityState, "council" | "ordinances">>): TechMods {
+export function techMods(s: Pick<CityState, "techs"> & Partial<Pick<CityState, "council" | "ordinances" | "projects" | "dayStreak">>): TechMods {
   const out: TechMods = { ...NO_MODS };
   // Leis municipais somam aos efeitos das tecnologias.
   const lm = lawMods(s);
@@ -180,6 +182,10 @@ export function techMods(s: Pick<CityState, "techs"> & Partial<Pick<CityState, "
   // Decretos ativos também.
   const om = ordinanceMods(s);
   for (const k of Object.keys(om) as (keyof TechMods)[]) out[k] += om[k] ?? 0;
+  // Grandes projetos inaugurados e a constância de dias (pesquisa).
+  const pm = projectMods(s);
+  for (const k of Object.keys(pm) as (keyof TechMods)[]) out[k] += pm[k] ?? 0;
+  out.research += constancyResearch(s);
   for (const id of s.techs ?? []) {
     const m = TECHS[id]?.mods;
     if (!m) continue;

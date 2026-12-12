@@ -17,6 +17,7 @@ import { anchorAt, anchorOf, buildingAt, footprintTiles, idx, inBounds, isHall }
 import { RANK_TERRAFORM, TERRAFORM, isWater, MAX_ELEVATION } from "./terrain";
 import { addTo } from "./inventory";
 import { techLock } from "./tech";
+import { PROJECTS, contributionError } from "./projects";
 import { RANKS, type BuildingType, type Rank } from "./types";
 import type { MaterialCost } from "./catalog";
 
@@ -200,6 +201,11 @@ export function validateCommand(s: CityState, cmd: Command): string | null {
   if (cmd.type === "research") {
     if (cmd.tech === null) return null;
     return techLock(s, cmd.tech);
+  }
+
+  if (cmd.type === "project") {
+    if (!Object.hasOwn(PROJECTS, cmd.id)) return "Projeto desconhecido";
+    return contributionError(s, cmd.id, cmd.amount);
   }
 
   if (!isInt(cmd.x) || !isInt(cmd.y) || !inBounds(s, cmd.x, cmd.y)) return "Fora do mapa";
@@ -403,6 +409,11 @@ function mutate(next: CityState, cmd: Command): void {
     next.money -= PIPE_COST;
   } else if (cmd.type === "demolish" && cmd.underground) {
     next.pipes[idx(next, cmd.x, cmd.y)] = 0;
+  } else if (cmd.type === "project") {
+    // Grande projeto: o dinheiro sai na hora; a inauguração vem no fim do próximo ciclo.
+    const cur = next.projects?.[cmd.id];
+    next.projects = { ...next.projects, [cmd.id]: { ...cur, invested: (cur?.invested ?? 0) + cmd.amount } };
+    next.money -= cmd.amount;
   } else if (cmd.type === "research") {
     // Trocar de alvo não perde pontos: o progresso fica guardado para a próxima tecnologia.
     next.research = { ...(next.research ?? { target: null, progress: 0 }), target: cmd.tech };
