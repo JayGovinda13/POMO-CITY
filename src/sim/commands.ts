@@ -329,6 +329,18 @@ export function applyCommand(s: CityState, cmd: Command): CommandResult {
   const error = validateCommand(s, cmd);
   if (error) return { ok: false, error };
   const next = cloneState(s);
+  mutate(next, cmd);
+  return { ok: true, state: next };
+}
+
+/** Por que o comando não vale neste estado (null = vale). */
+function rejection(s: CityState, cmd: Command): string | null {
+  if (s.ended) return "O jogo terminou: golpe fascista";
+  return validateCommand(s, cmd);
+}
+
+/** Aplica um comando já validado, alterando `next` no lugar. */
+function mutate(next: CityState, cmd: Command): void {
 
   if (cmd.type === "policy") {
     next.policies = { ...next.policies, [cmd.resource]: { mode: cmd.mode, value: cmd.value } };
@@ -396,7 +408,7 @@ export function applyCommand(s: CityState, cmd: Command): CommandResult {
     next.research = { ...(next.research ?? { target: null, progress: 0 }), target: cmd.tech };
   } else if (cmd.type === "terraform") {
     const i = idx(next, cmd.x, cmd.y);
-    next.money -= terraformCost(s, cmd.action);
+    next.money -= terraformCost(next, cmd.action);
     if (cmd.action === "raise") next.elevation[i]++;
     else if (cmd.action === "lower") next.elevation[i]--;
     else if (cmd.action === "water") {
@@ -414,7 +426,7 @@ export function applyCommand(s: CityState, cmd: Command): CommandResult {
     next.money -= WIRE_COST;
   } else if (cmd.type === "build") {
     const i = idx(next, cmd.x, cmd.y);
-    const bc = buildCost(s, cmd.building, cmd.x, cmd.y);
+    const bc = buildCost(next, cmd.building, cmd.x, cmd.y);
     next.money -= bc.money;
     // Gasta o mínimo de qualidade necessário (preserva o premium) e importa o que faltar.
     payMaterials(next, bc.materials);
@@ -460,7 +472,6 @@ export function applyCommand(s: CityState, cmd: Command): CommandResult {
     }
   }
   next.version++;
-  return { ok: true, state: next };
 }
 
 /** Aplica uma fila de comandos; os inválidos são descartados e reportados. */
@@ -468,12 +479,17 @@ export function applyCommands(
   s: CityState,
   cmds: Command[],
 ): { state: CityState; rejected: { index: number; command: Command; error: string }[] } {
-  let state = s;
+  // Uma única cópia para a fila inteira (antes: uma cópia da cidade por comando).
+  let state: CityState | null = null;
   const rejected: { index: number; command: Command; error: string }[] = [];
   cmds.forEach((command, index) => {
-    const r = applyCommand(state, command);
-    if (r.ok) state = r.state;
-    else rejected.push({ index, command, error: r.error });
+    const error = rejection(state ?? s, command);
+    if (error) {
+      rejected.push({ index, command, error });
+      return;
+    }
+    state ??= cloneState(s);
+    mutate(state, command);
   });
-  return { state, rejected };
+  return { state: state ?? s, rejected };
 }
