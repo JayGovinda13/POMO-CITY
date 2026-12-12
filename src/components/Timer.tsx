@@ -6,6 +6,7 @@ import { DAILY_GOAL, DAILY_REWARD_CAP, constancyResearch, currentDayStreak, cycl
 import { RankBadge } from "./ranks";
 import { FireFlame } from "./icons";
 import { ringBell } from "./Music";
+import { showLocalNotification } from "@/lib/push";
 
 function beep() {
   try {
@@ -23,11 +24,7 @@ function beep() {
 
 function notify(title: string, body: string) {
   beep();
-  if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-    try {
-      new Notification(title, { body });
-    } catch {}
-  }
+  void showLocalNotification(title, body);
 }
 
 const fmt = (ms: number) => {

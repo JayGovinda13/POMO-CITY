@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { ensureSession } from "@/lib/supabase/client";
+import { enableNotifications, ensurePushSubscription, schedulePush } from "@/lib/push";
 import {
   applyCommand,
   applyCommands,
@@ -192,6 +193,7 @@ export const useGame = create<GameStore>()(
         // Golpe: o jogo acabou, não há mais pausa nem foco.
         if (state?.ended) {
           set({ phase: "idle", endsAt: null });
+          schedulePush(null);
           return;
         }
         // Cidade ainda não fundada: a pausa espera (sem relógio) até a região ser escolhida.
@@ -201,6 +203,8 @@ export const useGame = create<GameStore>()(
         }
         const secs = cfg ? (long ? cfg.longBreakSeconds : cfg.breakSeconds) : 300;
         set({ phase: "break", endsAt: Date.now() + secs * 1000, breakStartedAt: Date.now(), waiting: false });
+        // Aviso no celular quando a pausa acabar, mesmo com o app fechado.
+        schedulePush("break", secs * 1000);
       };
 
       const accept = (snap: ServerSnapshot, pending: Command[] = get().pending) => {
@@ -296,6 +300,8 @@ export const useGame = create<GameStore>()(
             ]);
             if (!snap.state) throw new Error(snap.error ?? `O servidor respondeu com erro (${snap.status})`);
             accept(snap);
+            // Permissão já concedida antes: renova a assinatura de push deste navegador.
+            void ensurePushSubscription();
             // Recarregou a página no meio de uma sessão: volta direto para a cidade.
             if (snap.presence === "playing" && !snap.disaster) set({ screen: "game" });
             const { phase, endsAt, screen } = get();
@@ -332,6 +338,8 @@ export const useGame = create<GameStore>()(
             if (snap.error) return get().showToast(snap.error);
             accept(snap, []);
             set({ screen: "menu", phase: "idle", endsAt: null, report: null });
+            // Saiu pelo menu: sem aviso de fim de pausa.
+            schedulePush(null);
           } finally {
             set({ busy: false });
           }
@@ -488,9 +496,9 @@ export const useGame = create<GameStore>()(
             accept(snap, []);
             set({ waiting: false });
             if (snap.rejected?.length) get().showToast(`${snap.rejected.length} obra(s) rejeitada(s) pelo servidor`);
-            if (typeof Notification !== "undefined" && Notification.permission === "default") {
-              Notification.requestPermission().catch(() => {});
-            }
+            if (typeof Notification !== "undefined" && Notification.permission === "default") void enableNotifications();
+            // Aviso no celular quando o foco acabar, mesmo com o app fechado (atraso medido no relógio do servidor).
+            if (snap.activeCycle) schedulePush("focus", snap.activeCycle.endsAt - snap.serverNow);
           } catch (e) {
             get().showToast((e as Error).message || "Falha ao iniciar o ciclo");
           } finally {
