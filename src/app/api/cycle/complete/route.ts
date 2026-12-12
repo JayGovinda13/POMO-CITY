@@ -1,7 +1,7 @@
 import { resolveCycle } from "@/sim";
 import { fail, route, snapshot } from "@/server/api";
 import { repo, withPlayer } from "@/server/repo";
-import { settlePresence } from "@/server/presence";
+import { isLapsed, lapseCycle, settlePresence } from "@/server/presence";
 import { CLOCK_TOLERANCE_MS } from "@/server/session";
 import { publishScore } from "@/server/leaderboard";
 
@@ -17,6 +17,10 @@ export const POST = route((id) =>
     const now = Date.now();
     if (now < cycle.endsAt - CLOCK_TOLERANCE_MS) {
       return fail(425, "O ciclo ainda não terminou", { remainingMs: cycle.endsAt - now });
+    }
+    if (isLapsed(rec, now)) {
+      lapseCycle(id, rec, tx);
+      return snapshot(rec, { lapsed: true });
     }
     const { state, report } = resolveCycle(rec.state, now);
     rec.state = state;

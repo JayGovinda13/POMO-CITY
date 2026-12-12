@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createCity } from "@/sim";
-import { LEAVE_GRACE_MS, RETURN_AFTER_FOCUS_MS, settlePresence } from "./presence";
+import { LAST_SEEN_SLACK_MS, LEAVE_GRACE_MS, RETURN_AFTER_FOCUS_MS, isLapsed, lapseCycle, settlePresence } from "./presence";
 import type { PlayerRecord, TxContext } from "./repo";
 
 const T0 = Date.UTC(2026, 10, 11, 10);
@@ -60,5 +60,32 @@ describe("presença: sair e voltar", () => {
     const r = settlePresence("p", rec, (rec.presence.leftAt ?? 0) + LEAVE_GRACE_MS - 1, tx);
     expect(r).toEqual({ disaster: null, report: null });
     expect(rec.activeCycle).not.toBeNull();
+  });
+});
+
+describe("conclusão atrasada sem sinal (jogo morto sem aviso)", () => {
+  const running = (lastSeen?: number): PlayerRecord => ({
+    state: createCity(1, T0),
+    activeCycle: { startedAt: T0, endsAt: T0 + FOCUS },
+    presence: { status: "playing", leftAt: null, cyclesThisSession: 0, lastSeen },
+  });
+
+  it("dentro dos 15 min depois do fim: conclui normalmente", () => {
+    expect(isLapsed(running(), T0 + FOCUS + RETURN_AFTER_FOCUS_MS - 1)).toBe(false);
+  });
+
+  it("muito depois e sem sinal de vida: não rende, sem desastre", () => {
+    const rec = running(T0 + 60_000);
+    expect(isLapsed(rec, T0 + FOCUS + RETURN_AFTER_FOCUS_MS + 1)).toBe(true);
+    const streak = rec.state.streak;
+    lapseCycle("p", rec, tx);
+    expect(rec.activeCycle).toBeNull();
+    expect(rec.state.streak).toBe(streak);
+    expect(rec.state.cyclesCompleted).toBe(0);
+  });
+
+  it("estava no jogo até perto do fim (heartbeat): conclui mesmo atrasado", () => {
+    const rec = running(T0 + FOCUS - LAST_SEEN_SLACK_MS + 1000);
+    expect(isLapsed(rec, T0 + 5 * 3_600_000)).toBe(false);
   });
 });

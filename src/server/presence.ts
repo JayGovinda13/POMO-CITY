@@ -19,6 +19,32 @@ export const LEAVE_GRACE_MS = (() => {
  */
 export const RETURN_AFTER_FOCUS_MS = 15 * 60 * 1000;
 
+/** Sinal de vida até este tempo antes do fim do foco conta como "estava lá até o fim". */
+export const LAST_SEEN_SLACK_MS = 3 * 60 * 1000;
+
+/**
+ * Conclusão muito atrasada sem nenhum sinal: o jogo foi fechado (ou morto pelo sistema) sem
+ * avisar e só voltou mais de 15 min depois do fim. Não dá para saber se houve foco, então o
+ * ciclo não rende, mas também não há desastre (quem foi interrompido de verdade não é punido).
+ * Quem mandou sinal de vida até perto do fim (ex.: o computador dormiu no fim) conclui normal.
+ */
+export function isLapsed(rec: PlayerRecord, now: number): boolean {
+  const c = rec.activeCycle;
+  if (!c || now <= c.endsAt + RETURN_AFTER_FOCUS_MS) return false;
+  const seen = rec.presence?.lastSeen ?? null;
+  return !(seen !== null && seen >= c.endsAt - LAST_SEEN_SLACK_MS);
+}
+
+/** Encerra o ciclo atrasado sem recompensa e sem desastre (a sequência não sobe nem cai). */
+export function lapseCycle(playerId: string, rec: PlayerRecord, tx: TxContext): void {
+  const c = rec.activeCycle!;
+  rec.activeCycle = null;
+  rec.state = { ...rec.state, version: rec.state.version + 1 };
+  tx.afterCommit(() =>
+    repo().logCycle(playerId, { startedAt: c.startedAt, endedAt: c.endsAt, outcome: "abandoned", streak: rec.state.streak }),
+  );
+}
+
 export interface PresenceOutcome {
   /** Desastre por ter fechado o jogo durante o foco. */
   disaster: DisasterReport | null;

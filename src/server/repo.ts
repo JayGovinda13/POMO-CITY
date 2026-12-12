@@ -19,6 +19,8 @@ export interface Presence {
   leftAt: number | null;
   /** Ciclos concluídos desde que o jogador entrou (define o desastre leve ao fechar). */
   cyclesThisSession: number;
+  /** Último sinal de vida do jogo durante o foco (heartbeat com a aba visível). */
+  lastSeen?: number | null;
 }
 
 export const DEFAULT_PRESENCE: Presence = { status: "exited", leftAt: null, cyclesThisSession: 0 };

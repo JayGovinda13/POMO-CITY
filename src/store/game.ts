@@ -61,6 +61,8 @@ interface ServerSnapshot {
   serverNow: number;
   config: ServerConfig;
   report?: CycleReport;
+  /** O foco terminou há muito tempo sem sinal do jogo: o ciclo foi encerrado sem render. */
+  lapsed?: boolean;
   rejected?: { index: number; command: Command; error: string }[];
   error?: string;
   /** Motivo do erro, para o cliente reagir (ex.: "bad_queue", "not_founded"). */
@@ -85,6 +87,18 @@ interface GameStore {
   phase: Phase;
   /** Fim da fase atual, já convertido para o relógio local. */
   endsAt: number | null;
+  /** Início da pausa atual (relógio local). */
+  breakStartedAt: number;
+  /** Última interação do jogador com a página (clique, toque, tecla, rolagem). */
+  lastInput: number;
+  markInput(): void;
+  /**
+   * A pausa acabou sem ninguém mexer no jogo: o foco não começa sozinho (não dá para
+   * "focar" com a aba aberta e ninguém na frente dela). Espera o clique em Iniciar foco.
+   */
+  waiting: boolean;
+  /** Fim da pausa: começa o foco se o jogador esteve presente, senão fica esperando. */
+  breakEnded(): boolean;
   /** Diferença relógio do servidor − relógio local. */
   clockSkew: number;
   config: ServerConfig | null;
@@ -186,7 +200,7 @@ export const useGame = create<GameStore>()(
           return;
         }
         const secs = cfg ? (long ? cfg.longBreakSeconds : cfg.breakSeconds) : 300;
-        set({ phase: "break", endsAt: Date.now() + secs * 1000 });
+        set({ phase: "break", endsAt: Date.now() + secs * 1000, breakStartedAt: Date.now(), waiting: false });
       };
 
       const accept = (snap: ServerSnapshot, pending: Command[] = get().pending) => {
@@ -238,6 +252,23 @@ export const useGame = create<GameStore>()(
         city: null,
         phase: "loading",
         endsAt: null,
+        breakStartedAt: 0,
+        // Abrir ou recarregar a página já é presença.
+        lastInput: Date.now(),
+        markInput() {
+          const now = Date.now();
+          if (now - get().lastInput > 2000) set({ lastInput: now });
+        },
+        waiting: false,
+        breakEnded() {
+          const { lastInput, breakStartedAt } = get();
+          if (lastInput >= breakStartedAt) {
+            void get().startFocus();
+            return true;
+          }
+          set({ waiting: true, endsAt: null });
+          return false;
+        },
         clockSkew: 0,
         config: null,
         tool: "road",
@@ -455,6 +486,7 @@ export const useGame = create<GameStore>()(
             }
             if (snap.error) throw new Error(snap.error);
             accept(snap, []);
+            set({ waiting: false });
             if (snap.rejected?.length) get().showToast(`${snap.rejected.length} obra(s) rejeitada(s) pelo servidor`);
             if (typeof Notification !== "undefined" && Notification.permission === "default") {
               Notification.requestPermission().catch(() => {});
@@ -481,6 +513,12 @@ export const useGame = create<GameStore>()(
               return;
             }
             const cfg = snap.config;
+            if (snap.lapsed) {
+              accept(snap);
+              beginBreak(cfg, snap.state);
+              get().showToast("O foco acabou há mais de 15 min sem sinal do jogo: o ciclo não rendeu, mas não houve desastre.");
+              return;
+            }
             const long = snap.state.cyclesCompleted % cfg.longBreakEvery === 0;
             accept(snap);
             set({ report: snap.report ?? null, lastReport: snap.report ?? get().lastReport });
