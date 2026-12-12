@@ -41,7 +41,7 @@ const fmt = (ms: number) => {
  * O fim do ciclo também é validado pelo relógio do servidor.
  */
 export function Timer() {
-  const { phase, endsAt, busy, config } = useGame();
+  const { phase, endsAt, busy, config, waiting } = useGame();
   const { startFocus, completeFocus, abandonFocus, skipBreak } = useGame.getState();
   const [now, setNow] = useState(() => Date.now());
   const lastAttempt = useRef(0);
@@ -76,12 +76,27 @@ export function Timer() {
         if (useGame.getState().phase === "break") notify("Ciclo concluído!", "Hora da pausa: gerencie sua cidade.");
       });
     } else if (phase === "break" && !busy && now - lastAttempt.current > 3000) {
-      // Fim da pausa: o próximo foco começa sozinho (as obras da pausa vão junto).
+      // Fim da pausa: o foco só começa sozinho se o jogador mexeu no jogo durante a pausa.
       lastAttempt.current = now;
-      notify("Foco!", "A pausa acabou: o próximo ciclo de foco começou.");
-      void startFocus();
+      if (useGame.getState().breakEnded()) notify("Foco!", "A pausa acabou: o próximo ciclo de foco começou.");
+      else notify("Pausa encerrada", "Toque em Iniciar foco quando estiver pronto.");
     }
-  }, [phase, endsAt, remaining, busy, now, completeFocus, startFocus]);
+  }, [phase, endsAt, remaining, busy, now, completeFocus]);
+
+  // Sinal de vida durante o foco (com a aba visível), para o servidor saber que o jogo seguia aberto.
+  useEffect(() => {
+    if (phase !== "focus") return;
+    const ping = () => {
+      if (document.visibilityState === "visible") void fetch("/api/session/ping", { method: "POST", cache: "no-store" }).catch(() => {});
+    };
+    ping();
+    const id = setInterval(ping, 60_000);
+    document.addEventListener("visibilitychange", ping);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", ping);
+    };
+  }, [phase]);
 
   // Sem foco nem pausa (estado de transição): abre a pausa de planejamento.
   useEffect(() => {
@@ -91,8 +106,8 @@ export function Timer() {
   // Pausa sem relógio (esperando a fundação): assim que a cidade tem região, o relógio começa.
   const founded = useGame((s) => !!s.city?.regionId);
   useEffect(() => {
-    if (phase === "break" && !endsAt && founded) useGame.getState().enterBreak();
-  }, [phase, endsAt, founded]);
+    if (phase === "break" && !endsAt && founded && !waiting) useGame.getState().enterBreak();
+  }, [phase, endsAt, founded, waiting]);
 
   useEffect(() => {
     const label = phase === "focus" ? "🍅 Foco" : phase === "break" ? "☕ Pausa" : null;
@@ -109,11 +124,11 @@ export function Timer() {
 
   return (
     <div className="retro-panel pointer-events-auto mx-auto flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 px-2 py-1.5 sm:gap-3 sm:px-3 sm:py-2">
-      <span className="text-zinc-300" title={phase === "break" ? "Planeje a cidade: o foco começa sozinho quando o tempo acabar. Na pausa você pode sair sem prejuízo." : undefined}>
-        {phase === "focus" ? "🍅 Foco" : phase === "break" ? <>☕ Pausa<span className="hidden sm:inline"> · foco em</span></> : "Pronto"}
+      <span className="text-zinc-300" title={phase === "break" && !waiting ? "Planeje a cidade: o foco começa sozinho quando o tempo acabar, se você estiver no jogo. Na pausa você pode sair sem prejuízo." : undefined}>
+        {phase === "focus" ? "🍅 Foco" : phase === "break" && !waiting ? <>☕ Pausa<span className="hidden sm:inline"> · foco em</span></> : "Pronto"}
       </span>
       <span className="font-mono text-xl tabular-nums text-amber-300 sm:text-2xl">
-        {phase === "idle" || phase === "loading" ? fmt((config?.focusSeconds ?? 1500) * 1000) : endsAt ? fmt(remaining) : "--:--"}
+        {phase === "idle" || phase === "loading" || waiting ? fmt((config?.focusSeconds ?? 1500) * 1000) : endsAt ? fmt(remaining) : "--:--"}
       </span>
       {phase === "focus" ? (
         <>
@@ -144,9 +159,9 @@ export function Timer() {
             className="retro-button retro-button-primary"
             disabled={busy || !!city?.ended || !founded}
             onClick={startFocus}
-            title={city?.ended ? "O jogo terminou: golpe fascista" : "O foco começa sozinho quando a pausa acaba; este botão começa agora."}
+            title={city?.ended ? "O jogo terminou: golpe fascista" : "O foco começa sozinho quando a pausa acaba (se você mexeu no jogo na pausa); este botão começa agora."}
           >
-            {phase === "break" ? "Focar agora" : "Iniciar foco"}<span className="hidden sm:inline"> ({focusMin} min)</span>
+            {phase === "break" && !waiting ? "Focar agora" : "Iniciar foco"}<span className="hidden sm:inline"> ({focusMin} min)</span>
           </button>
 
         </>

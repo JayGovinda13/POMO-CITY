@@ -45,13 +45,18 @@ Para rodar o Supabase local com Docker: `npx supabase start` (o `supabase/config
    - **Zonas** Residencial, Comercial e Industrial: arraste para zonear uma área. Zonas densas liberam com 40 habitantes.
    - **Linhas de transmissão** e **usinas**. A prefeitura gera 20 MW; depois vêm a termelétrica (a madeira de Rank alto rende mais), a eólica e a hidrelétrica (a partir de 1902).
    - **Produção:** fazenda, madeireira, mina, serraria e fundição.
-2. Quando a pausa acaba, o **foco começa sozinho** (ou clique em **Focar agora**). As obras da pausa são enviadas e revalidadas pelo servidor; durante o foco a cidade fica só para leitura.
+2. Quando a pausa acaba, o **foco começa sozinho** se você mexeu no jogo durante a pausa (ou clique em **Focar agora**). Se ninguém mexeu, o jogo fica em **Pronto** e espera o clique em **Iniciar foco**: deixar a aba aberta não joga sozinho. As obras da pausa são enviadas e revalidadas pelo servidor; durante o foco a cidade fica só para leitura.
 3. Ao fim do ciclo, **uma estação (3 meses) se passa**; 4 ciclos = 1 ano:
    - os lotes com estrada (a até 3 tiles), energia e demanda crescem sozinhos;
    - a extração usa o Rank do foco;
    - impostos e manutenção são cobrados.
 
-**Foco e pausa se alternam sozinhos.**
+**Foco e pausa se alternam sozinhos** enquanto você estiver no jogo.
+
+- O jogo manda um sinal de vida a cada minuto durante o foco (com a aba visível).
+- Se o foco terminou há mais de 15 minutos e o jogo não deu sinal até perto do fim (foi fechado
+  ou morto pelo sistema sem avisar), o ciclo **não rende**, mas **não há desastre** e a sequência
+  não muda.
 
 - Na **pausa** você pode sair quando quiser, sem prejuízo.
 - **Abandonar o foco**, ou fechar o jogo no meio dele, causa um **desastre** e a sequência cai.

@@ -22,6 +22,16 @@ export function GameApp() {
     useGame.getState().load();
   }, []);
 
+  // Presença: qualquer interação conta (o foco só começa sozinho se o jogador mexeu na pausa).
+  useEffect(() => {
+    const mark = () => useGame.getState().markInput();
+    const evs = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+    for (const ev of evs) window.addEventListener(ev, mark, { passive: true, capture: true });
+    return () => {
+      for (const ev of evs) window.removeEventListener(ev, mark, { capture: true });
+    };
+  }, []);
+
   // Sessão aberta: avisar o servidor se a página for fechada sem sair pelo menu.
   useEffect(() => {
     if (screen !== "game" && presence !== "playing") return;
