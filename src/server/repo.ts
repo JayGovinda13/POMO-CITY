@@ -309,9 +309,11 @@ export async function withPlayer<T>(
     }
     throw new ConflictError("Muitas alterações simultâneas — tente de novo");
   });
-  locks.set(
-    playerId,
-    run.catch(() => undefined),
-  );
+  const tail = run.catch(() => undefined);
+  locks.set(playerId, tail);
+  // Sem mais nada na fila deste jogador: libera a entrada (o mapa não cresce sem limite).
+  void tail.then(() => {
+    if (locks.get(playerId) === tail) locks.delete(playerId);
+  });
   return run;
 }

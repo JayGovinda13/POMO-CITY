@@ -87,6 +87,9 @@ function tileHash(seed: number, x: number, y: number) {
 }
 
 /** Motor gráfico: apenas renderiza o estado do Zustand e traduz o mouse em tiles/áreas. */
+/** Intervalo mínimo entre redesenhos do mapa enquanto o jogador arrasta (pinta) uma obra. */
+const REDRAW_WHILE_PAINTING_MS = 120;
+
 export class CityScene extends Phaser.Scene {
   private terrainG!: Phaser.GameObjects.Graphics;
   private buildG!: Phaser.GameObjects.Graphics;
@@ -153,13 +156,18 @@ export class CityScene extends Phaser.Scene {
     if (city) this.centerOn(city);
     this.redraw();
     this.unsubscribe = useGame.subscribe((s, prev) => {
-      if (s.city !== prev.city || s.tool !== prev.tool || s.phase !== prev.phase || s.overlay !== prev.overlay) {
+      if (s.city !== prev.city || s.overlay !== prev.overlay) {
         // Cidade nova (ou mapa novo, na fundação): a câmera volta para a prefeitura.
         if (s.city && (!prev.city || prev.city.seed !== s.city.seed || prev.city.width !== s.city.width || prev.city.regionId !== s.city.regionId)) {
           setElevation(s.city);
           this.centerOn(s.city);
         }
-        this.redraw();
+        // O redesenho do mapa inteiro é caro: fica para o próximo quadro (ver update), assim
+        // vários comandos no mesmo gesto (ex.: estrada arrastada rápido) custam um redesenho só.
+        this.dirty = true;
+      } else if (s.tool !== prev.tool || s.phase !== prev.phase) {
+        // Ferramenta e fase só mudam a prévia do cursor: não precisa redesenhar a cidade.
+        this.drawHover();
       }
     });
     // A tela mudou de tamanho (girar o celular, barra do navegador): o centro da vista continua o mesmo.
@@ -248,6 +256,12 @@ export class CityScene extends Phaser.Scene {
 
   /** Quadro a quadro: a cidade só se mexe durante o foco (e não na visão subterrânea). */
   update(time: number, delta: number) {
+    // Arrastando uma obra, redesenha no máximo a cada REDRAW_WHILE_PAINTING_MS; ao soltar, na hora.
+    if (this.dirty && (!this.painting || time - this.lastRedraw >= REDRAW_WHILE_PAINTING_MS)) {
+      this.dirty = false;
+      this.lastRedraw = time;
+      this.redraw();
+    }
     this.tour(delta);
     this.cull();
     this.ambient(time);
@@ -303,6 +317,9 @@ export class CityScene extends Phaser.Scene {
   }
 
   private cullKey = "";
+  /** A cidade mudou e o mapa precisa ser redesenhado no próximo quadro. */
+  private dirty = false;
+  private lastRedraw = 0;
   /**
    * Mapa grande (100×100 = mais de 10 mil sprites): só o que está na tela é desenhado. Refaz a conta
    * quando a câmera se move, aproxima ou a cidade é redesenhada.
