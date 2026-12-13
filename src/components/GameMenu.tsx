@@ -4,6 +4,7 @@ import { useState } from "react";
 import { CITY_NAME_MAX, cityDisplayName, sanitizeCityName } from "@/sim";
 import { useGame } from "@/store/game";
 import { AccountButton } from "./AccountButton";
+import { NotifyButton } from "./NotifyButton";
 import { Menu, Xmark } from "./icons";
 
 /** Menu do jogo: sair guardando a sequência ou começar um novo jogo (só com o foco encerrado). */
@@ -71,6 +72,7 @@ export function GameMenu() {
               >
                 📖 Tutorial
               </button>
+              <NotifyButton />
               <button
                 type="button"
                 className="retro-button w-full"
