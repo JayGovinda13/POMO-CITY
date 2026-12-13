@@ -31,6 +31,27 @@ Sem configuração, o jogo roda em **modo local**: cidades em `.data/` e identid
 
 Para rodar o Supabase local com Docker: `npx supabase start` (o `supabase/config.toml` já habilita o login anônimo).
 
+### Avisos no celular com o app fechado (opcional)
+
+O jogo avisa no fim do foco e da pausa mesmo com o app fechado ou o celular bloqueado (Web Push).
+Sem estas variáveis, os avisos só aparecem com o jogo aberto, como antes.
+
+1. Gere as chaves: `npx web-push generate-vapid-keys`. Preencha `NEXT_PUBLIC_VAPID_PUBLIC_KEY`,
+   `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:seu-email`) e um `PUSH_CRON_SECRET` aleatório
+   (`openssl rand -hex 32`) no `.env.local` e na Vercel. Depois, faça um novo deploy (a chave pública vai no bundle).
+2. Aplique a migração `supabase/migrations/20261212000000_push.sql` (cria as tabelas e um job do
+   pg_cron que roda a cada 30 s).
+3. No **SQL Editor** do Supabase, guarde no Vault o endereço da rota e o segredo que o job usa:
+   ```sql
+   select vault.create_secret('https://SEU-DOMINIO/api/push/dispatch', 'push_dispatch_url');
+   select vault.create_secret('o mesmo valor de PUSH_CRON_SECRET', 'push_dispatch_secret');
+   ```
+
+Com `npm run dev`/`npm start` (servidor que fica ligado, inclusive no modo local) o próprio processo
+envia na hora certa; o cron só é necessário na Vercel. No **iPhone**, o push só funciona com o jogo
+instalado na tela de início (Compartilhar → Adicionar à Tela de Início, iOS 16.4+). No Android e no
+computador funciona direto no navegador.
+
 **Modelo de segurança:** o navegador só consegue **ler** a própria cidade (RLS). Toda escrita passa pelas rotas da API, que usam a chave secreta depois de validar os comandos e o tempo do ciclo. Assim, nem o console nem a chave pública permitem forjar dinheiro ou Rank S. Cada ciclo concluído ou abandonado também é registrado em `cycle_log` para auditoria.
 
 ## Como jogar
@@ -52,6 +73,10 @@ Para rodar o Supabase local com Docker: `npx supabase start` (o `supabase/config
    - impostos e manutenção são cobrados.
 
 **Foco e pausa se alternam sozinhos** enquanto você estiver no jogo.
+
+- **Avisos no celular:** ☰ Menu → 🔔 *Avisar no fim do foco e da pausa*. O celular avisa quando o
+  foco acaba (volte em até 15 min para o ciclo render) e quando a pausa acaba, mesmo com o jogo
+  fechado ou a tela bloqueada. No iPhone, instale o jogo na tela de início primeiro.
 
 - O jogo manda um sinal de vida a cada minuto durante o foco (com a aba visível).
 - Se o foco terminou há mais de 15 minutos e o jogo não deu sinal até perto do fim (foi fechado
