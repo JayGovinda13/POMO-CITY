@@ -56,6 +56,10 @@ body {
   outline-offset: 1px;
 }
 
+html[data-screen="game"] .menu-only {
+  display: none;
+}
+
 canvas {
   image-rendering: pixelated;
 }

@@ -1,11 +1,15 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import { ADSENSE_CLIENT, adsEnabled } from "@/lib/ads";
+import { SITE_URL } from "@/lib/site";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "POMO-CITY",
-  description: "City-builder em pixel art movido a ciclos Pomodoro.",
+  metadataBase: new URL(SITE_URL),
+  title: { default: "POMO-CITY: construa uma cidade enquanto você foca", template: "%s · POMO-CITY" },
+  description:
+    "Jogo gratuito de construção de cidades em pixel art com cronômetro Pomodoro. Cada ciclo de foco faz a sua cidade crescer.",
+  openGraph: { siteName: "POMO-CITY", locale: "pt_BR", type: "website", images: ["/icons/icon-512.png"] },
   // Verificação do site no AdSense (só com o ID de editor configurado).
   ...(adsEnabled ? { other: { "google-adsense-account": ADSENSE_CLIENT } } : {}),
 };

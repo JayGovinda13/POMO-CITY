@@ -3,7 +3,6 @@
 import { BIOMES, REGION_BY_ID, cityDisplayName, cityPeriodLabel, isPristine, weatherAt } from "@/sim";
 import { useGame } from "@/store/game";
 import { DisasterModal } from "./DisasterModal";
-import { AdSlot } from "./AdSlot";
 import { DonateButton } from "./DonateButton";
 import { MusicButton } from "./Music";
 import { Logo } from "./Logo";
@@ -101,9 +100,11 @@ export function TitleScreen() {
           <MusicButton variant="full" />
           <DonateButton variant="full" />
           {toast && <p className="text-amber-300">{toast}</p>}
-          {/* Anúncio na tela inicial, abaixo dos botões. */}
-          <AdSlot placement="title" className="pt-2" />
           <p className="text-center text-[10px] text-zinc-500">
+            <a className="underline" href="/como-jogar">
+              Como jogar
+            </a>{" "}
+            ·{" "}
             <a className="underline" href="/privacidade">
               Privacidade e cookies
             </a>{" "}
