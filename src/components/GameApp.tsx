@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { useGame } from "@/store/game";
 import { Hud } from "./Hud";
 import { TitleScreen } from "./TitleScreen";
@@ -21,6 +21,14 @@ export function GameApp() {
   useEffect(() => {
     useGame.getState().load();
   }, []);
+
+  // O texto da página inicial (HomeIntro) só aparece no menu; o CSS o esconde durante a partida.
+  useLayoutEffect(() => {
+    document.documentElement.dataset.screen = screen;
+    return () => {
+      delete document.documentElement.dataset.screen;
+    };
+  }, [screen]);
 
   // Presença: qualquer interação conta (o foco só começa sozinho se o jogador mexeu na pausa).
   useEffect(() => {

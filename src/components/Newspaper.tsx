@@ -45,7 +45,10 @@ export function NewspaperView({
           <p className="mt-1 font-serif text-sm italic">{paper.headline.body}</p>
         </section>
 
-        <div className="grid gap-4 pt-3 md:grid-cols-[1fr_14rem]">
+        {/* Anúncio (AdSense) no alto da edição: as notícias o separam dos botões, que ficam no rodapé. */}
+        <AdSlot placement="newspaper" className="border-b border-stone-400 py-3" />
+
+        <div className="grid min-h-[150px] gap-4 pt-3 md:grid-cols-[1fr_14rem]">
           {/* Notícias em colunas */}
           <div className="space-y-3 md:columns-2 md:gap-4">
             {paper.stories.map((s) => (
@@ -81,9 +84,6 @@ export function NewspaperView({
                   {report.water.shortage && " (faltou)"}
                 </p>
               )}
-              <button type="button" className="mt-1 underline" onClick={onDetails}>
-                Ver balanço completo →
-              </button>
             </section>
 
             {/* Fala do morador */}
@@ -104,13 +104,13 @@ export function NewspaperView({
                 <blockquote className="mt-1 font-serif italic">“{paper.quote.text}”</blockquote>
               </figure>
             )}
-
-            {/* Anúncio (AdSense) — separado dos botões do jogo. */}
-            <AdSlot placement="newspaper" className="border-t border-stone-400 pt-2" />
           </aside>
         </div>
 
-        <footer className="mt-4 border-t-2 border-stone-800 pt-3">
+        <footer className="mt-4 space-y-2 border-t-2 border-stone-800 pt-3">
+          <button type="button" className="block w-full text-center text-xs underline" onClick={onDetails}>
+            Ver balanço completo →
+          </button>
           <button type="button" className="retro-button retro-button-primary w-full text-zinc-100" onClick={onClose}>
             Gerenciar a cidade
           </button>

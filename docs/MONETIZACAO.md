@@ -8,33 +8,47 @@ mostrando onde ficarão).
 
 | Item | Onde |
 |------|------|
-| Anúncio (AdSense) | Tela inicial, abaixo dos botões · Jornal da cidade (fim de cada ciclo), na lateral |
+| Anúncio (AdSense) | Página inicial, no meio do texto abaixo do menu · Jornal da cidade (fim de cada ciclo), abaixo da manchete · Páginas de texto (guia, enciclopédia, Pomodoro) |
 | Botão 💝 Apoiar | Tela inicial · Barra superior do jogo |
 | Política de privacidade | `/privacidade` (link na tela inicial) |
 
-Os anúncios ficam **fora da área de jogo e longe dos botões** (regra do AdSense contra cliques
-acidentais) e **nunca durante o foco**: o jornal só aparece quando o ciclo termina.
+Os anúncios ficam **longe dos botões** (o AdSense recomenda pelo menos 150 px entre o anúncio e o jogo)
+e **nunca aparecem durante o foco**. O jornal só pede o anúncio quando a aba está visível.
 
 ## Google AdSense
 
-1. Crie a conta em [adsense.google.com](https://adsense.google.com) e adicione o domínio do jogo.
-2. Configure as variáveis (Vercel → Project → Settings → Environment Variables, ou `.env.local`):
-   - `NEXT_PUBLIC_ADSENSE_CLIENT` = seu ID de editor, `ca-pub-XXXXXXXXXXXXXXXX`.
-3. Faça um deploy. O jogo passa a publicar automaticamente:
-   - a meta tag `google-adsense-account` (verificação do site);
-   - o arquivo **`/ads.txt`**;
-   - o script do AdSense.
-4. No AdSense, verifique o site e aguarde a aprovação.
-5. Depois de aprovado, crie **2 blocos de anúncio** (Display, responsivo) e configure:
-   - `NEXT_PUBLIC_ADSENSE_SLOT_TITLE`, para a tela inicial;
-   - `NEXT_PUBLIC_ADSENSE_SLOT_NEWSPAPER`, para o jornal.
-6. **Consentimento (LGPD/GDPR):** em AdSense → *Privacidade e mensagens*, ative a mensagem de
-   consentimento do Google (CMP certificada). Ela é obrigatória para visitantes do Espaço Econômico
-   Europeu e do Reino Unido.
+**Antes de pedir a aprovação**
 
-**Aprovação:** o AdSense revisa o conteúdo do site. Como o jogo é desenhado no navegador, ajuda
-ter páginas com texto renderizado no servidor, como `/privacidade` e, no futuro, as páginas
-públicas das cidades e da galeria (previstas no roadmap).
+- **Domínio próprio.** O AdSense exige que você seja dono do site. Há relatos de recusa de endereços
+  `*.vercel.app`, embora o Google não publique essa regra. Ligue o domínio em Vercel → Project →
+  Settings → Domains e configure `NEXT_PUBLIC_SITE_URL` com ele.
+- **Plano da Vercel.** O plano Hobby é só para uso pessoal ou não comercial (Termos de Serviço, seção 4).
+  Com anúncios, conte com o plano Pro.
+- **Contato.** Configure `NEXT_PUBLIC_CONTACT_EMAIL` com um e-mail que possa ficar público.
+
+**Passo a passo**
+
+1. Crie a conta em [adsense.google.com](https://adsense.google.com) e adicione o domínio do jogo.
+2. Configure `NEXT_PUBLIC_ADSENSE_CLIENT` = seu ID de editor, `ca-pub-XXXXXXXXXXXXXXXX`
+   (Vercel → Project → Settings → Environment Variables, ou `.env.local`).
+3. Faça um deploy. O jogo passa a publicar a meta tag `google-adsense-account`, o arquivo **`/ads.txt`**
+   e o script do AdSense.
+4. No AdSense, verifique o site e peça a revisão.
+5. **Deixe os Anúncios automáticos desativados** para o site. Eles escolhem a posição sozinhos e podem
+   cobrir o mapa ou encostar nos botões.
+6. **Consentimento:** em *Privacidade e mensagens*, ative a mensagem do Google (CMP certificada). Sem uma
+   CMP certificada, não há anúncios personalizados no Espaço Econômico Europeu, no Reino Unido e na Suíça.
+7. Depois de aprovado, crie **3 blocos de anúncio** (Display, responsivo), configure os IDs e faça outro deploy:
+   - `NEXT_PUBLIC_ADSENSE_SLOT_TITLE`, para a página inicial;
+   - `NEXT_PUBLIC_ADSENSE_SLOT_NEWSPAPER`, para o jornal;
+   - `NEXT_PUBLIC_ADSENSE_SLOT_GUIDE`, para as páginas de texto.
+
+Nunca clique nos próprios anúncios nem peça que cliquem: isso suspende a conta.
+
+**Conteúdo para a revisão:** o AdSense não aceita anúncios em telas sem conteúdo. Como o jogo é desenhado
+no navegador, estas páginas são renderizadas no servidor: a apresentação na página inicial, `/como-jogar`,
+`/enciclopedia` (gerada das regras em `src/sim`), `/pomodoro`, `/sobre` e `/privacidade`. O `/sitemap.xml`
+lista todas; envie-o no Google Search Console.
 
 ## Doações
 
